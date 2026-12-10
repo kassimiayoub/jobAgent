@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+umask 077
+uv sync --project backend --locked --no-python-downloads --cache-dir .cache/uv
+npm --prefix frontend ci --cache .cache/npm --no-audit --no-fund

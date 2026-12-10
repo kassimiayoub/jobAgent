@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+umask 077
+if [[ -f .env ]]; then
+  set -a
+  source .env
+  set +a
+fi
+backend/.venv/bin/alembic -c backend/alembic.ini upgrade head
+backend/.venv/bin/uvicorn --app-dir backend app.main:app --host 127.0.0.1 --port 8000 &
+api=$!
+(cd frontend && exec node node_modules/vite/bin/vite.js) &
+web=$!
+cleanup() {
+  kill "$api" "$web" 2>/dev/null || true
+  wait "$api" "$web" 2>/dev/null || true
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+wait -n "$api" "$web"

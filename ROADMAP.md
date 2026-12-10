@@ -1,0 +1,16 @@
+# Delivery roadmap
+
+Check items after the corresponding acceptance test passes. Account integrations require separate owner setup.
+
+| Phase | Tasks | Completion criteria |
+|---|---|---|
+| 1 · Foundation | [x] Lock dependencies, document architecture and upstream decisions. [x] Build dashboard routes, local API, migration and launcher. [x] Run tests, lint, build and live communication checks. | From a clean database the launcher migrates, serves both processes, and the dashboard shows real health and activity. |
+| 2 · Profile | [ ] Master profile, preferences, verified answers and CRUD. [ ] PDF and GitHub import with provenance. [ ] Missing-information prompts and review. | Imports remain proposals until confirmed. Verified edits survive restart. |
+| 3 · Discovery | [ ] JobSpy adapter and permitted sources. [ ] Configurable multilingual keywords, Morocco/France/remote, location, age, type, duration and skill filters. [ ] Normalize, deduplicate and paginate. | Replaying a batch preserves one opportunity per job with original description and link. |
+| 4 · Intelligence | [ ] Deterministic eligibility and skill match. [ ] Local provider and structured analysis. [ ] Bounded retry and fallback. | Only shortlisted jobs reach AI. Invalid JSON and outages preserve advisory rule-based results. |
+| 5 · Documents | [ ] RenderCV master and tailored EN/FR PDFs. [ ] Letters and application emails. [ ] Studio previews, edits, downloads and version comparison. | Generated PDF text is readable and traceable to verified facts. Earlier versions remain accessible. |
+| 6 · Applications | [ ] Screening answers and document selection. [ ] State transitions and history. [ ] Version-bound approvals, table and Kanban. | Replayed approval cannot submit twice. LinkedIn hands off to a manual link. |
+| 7 · Gmail | [ ] Scoped OAuth and protected tokens. [ ] Sync, classify and associate recruiter mail. [ ] Draft and approve replies. | Mock mailbox replay is idempotent. Only approved replies can be sent. |
+| 8 · Calendar | [ ] Extract interview fields and timezones. [ ] Check conflicts and request confirmation. [ ] Create events, calendar/list views and reminders. | Replayed confirmation produces one event. Ambiguous times require clarification. |
+| 9 · Orchestration | [ ] Authorized Telegram polling, commands and versioned callbacks. [ ] Notifications, reminders and daily summary. [ ] Persistent scheduling, retries, pause/resume/cancel. | Restart recovers queued work and rejects stale or unauthorized actions. |
+| 10 · Deployment | [ ] End-to-end and security review. [ ] Profile memory and recovery on Fedora. [ ] User systemd service, backup and restore instructions. | Owner can restart, restore and operate locally without Codex. |

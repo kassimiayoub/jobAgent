@@ -1,0 +1,14 @@
+# Architecture
+
+The Vite dashboard uses React Router for deep links and TanStack Query for the health snapshot. A same-origin Vite proxy forwards /api to one loopback FastAPI worker. A WebSocket reports committed activity changes. SQLite persists service startup events and the database revision. Alembic runs before the API starts. New domain tables and indexes arrive with the workflow that owns them. Health requires a readable migrated schema.
+
+## Boundaries
+
+The foundation owns HTTP/WebSocket transport, database lifecycle and workspace navigation. Future profile, discovery, matching, documents, applications and communication services share the database. Introduce repositories at domain boundaries and keep protocol-specific details inside adapters. A future single scheduler will claim persistent work, record deadlines and retries, and recover interrupted tasks. Keep external side effects behind explicit approvals and idempotency checks. Uncertain delivery outcomes require reconciliation before retry.
+
+## Upstream decisions
+
+- JobSpy exposes source-specific scrapers behind scrape_jobs and returns pandas data. Its current project metadata lists MIT, Python 3.10+, requests, Beautiful Soup, pandas, Pydantic and curl_cffi. Python 3.12 fits that range. Load the library only for configured, permitted sources and normalize a bounded batch. Verify the actual release and provider terms before enabling a source. [Project and usage](https://github.com/speedyapply/JobSpy) · [Manifest](https://github.com/speedyapply/JobSpy/blob/main/pyproject.toml)
+- Auto Job Applier uses Chrome, a local configuration panel and separate personal, question, search and run settings. Its pre-submit review and stored screening answers inform our approval workflow. JobAgent prepares LinkedIn applications for manual submission. No browser driver or upstream code is required for this design. [Workflow and configuration](https://github.com/GodsScion/Auto_job_applier_linkedIn) · [MIT license](https://github.com/GodsScion/Auto_job_applier_linkedIn/blob/main/LICENSE)
+- RenderCV 2.8 project metadata requires Python 3.12+, uses Pydantic/YAML and Jinja, and supplies Typst, fonts and a CLI via the full extra. Phase 5 will render a verified bilingual fixture with the engineeringresumes theme and check PDF text extraction before adoption. [RenderCV](https://github.com/rendercv/rendercv) · [Dependencies and MIT license](https://github.com/rendercv/rendercv/blob/main/pyproject.toml)
+- shadcn/ui distributes editable React and Tailwind components under MIT. Use local card primitives and the sidebar, header and content organization from dashboard-01. Sample dashboard records have no place in the workspace. [Dashboard block](https://ui.shadcn.com/blocks/dashboard) · [Project and license](https://github.com/shadcn-ui/ui)
