@@ -19,3 +19,5 @@ Authorize Telegram by numeric user ID. Tie approvals to the exact application, d
 ## Profile consumers
 
 Use app.profile.store.verified_entries for downstream personalization. Preserve source attribution, explicit review, revision checks and the approved visual identity. Extend the shared section catalog and its validation together. Keep the profile access key, raw documents and personal fields out of logs, Git, URLs and browser persistent storage. Test imports with synthetic PDFs and mocked public GitHub responses.
+
+Preserve Markdown export/import round trips for every profile field, including literal multiline text. Bulk approval must recheck exact IDs, current revision, validation and conflicts inside one transaction. Keep optional Ollama suggestions confined to field selection for an explicitly requested excerpt.

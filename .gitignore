@@ -21,3 +21,6 @@ secrets/
 *credentials*.json
 *token*.json
 profile.key
+# Personal profile imports and dashboard exports. Store arbitrary filenames in data/.
+[Pp][Rr][Oo][Ff][Ii][Ll][Ee]*.[Mm][Dd]
+[Pp][Rr][Oo][Ff][Ii][Ll][Ee]*.[Tt][Xx][Tt]

@@ -1,6 +1,6 @@
 # JobAgent
 
-A local-first internship workspace for Fedora. The dashboard provides API health, persistent activity, a verified professional profile and a review queue for CV and public GitHub imports. Future modules have navigable empty states. No personal account setup is needed.
+A local-first internship workspace for Fedora. The dashboard provides API health, persistent activity, a verified professional profile and a review queue for Markdown, CV and public GitHub imports. Future modules have navigable empty states. No personal account setup is needed.
 
 ## Start
 
@@ -25,6 +25,31 @@ Open **My profile** in the sidebar. To unlock it, read the owner-only access key
 - **Review proposals.** Choose **Review**, check the field, edit the text or repository metadata and select **Save as verified**. A singleton field with an existing value shows that value and requires **Confirm replacement**. **Reject** discards a proposal. Unreviewed items survive restarts and contribute nothing to completeness. Repository evidence stays in Projects. Record skills and personal contributions separately.
 - **Remove data.** Removing a source PDF preserves its existing entries and proposals. **Delete entire profile** clears verified entries, pending proposals and stored PDFs together. Existing backups are independent copies.
 
+### Maintain a PROFILE.md file
+
+1. Open **My profile → Import & review → Import Markdown → Download PROFILE.md template**. Save your working copy outside the repository or in the ignored `data/` directory. The template has a heading for every profile field. Fill in the values you know and leave other fields blank. Repeat the Value field and its details for each additional entry.
+2. Choose a UTF-8 `.md` or `.txt` file up to 2 MiB. The parser accepts section headings, entry subheadings, numbered or bulleted lists and labeled fields. It supports up to 6000 characters per field and 500 pending entries. The upload stages proposals and retains their source filename. The original Markdown file stays on your device.
+3. Review entries individually or choose **Approve all ready proposals** and confirm the count. This operates across the entire pending queue. Exact matches against verified or pending entries and repetitions within the upload are skipped. Competing proposals, changed verified values and incomplete entries need individual review. Review the previous value and its details before confirming a replacement.
+4. For an unclassified excerpt, **Suggest field with Ollama** can suggest a destination in the editor. You can also select a field manually. The local model sees only the selected excerpt and returns a field name. Saving still requires your confirmation.
+5. Choose **Verified profile → Export profile as Markdown** to download current verified facts. Exported field values use indented literal text so nested lists, README headings and multiline answers survive reimport. Edit your copy and import it again to review changes. Removing a line from the file leaves the stored entry intact. Use the dashboard's delete action for removals.
+
+A structured project entry can use this layout:
+
+```markdown
+## Projects
+### Example project
+- Description: A synthetic project for demonstrating the file format.
+- Academic or personal: Academic
+#### Implemented features
+- CSV import
+- Search and filtering
+#### Responsibilities
+- Implemented input validation
+#### Technologies
+- Python
+- SQLite
+```
+
 ### Profile API and local storage
 
 The protected API is under `/api/profile`. Swagger's **Authorize** accepts the local key through the `X-JobAgent-Key` header. The dashboard uses the Vite proxy and a same-origin session. The API requires the current profile revision on edits, confirmations, rejections and deletions. A conflict prompts a fresh review. Imported binary data lives inside SQLite in the ignored data directory. The PDF parser uses private temporary storage, a 256 MiB address-space limit, a 256 KiB text-output limit, a CPU limit and a 10-second wall timeout. One import runs at a time. Both `pdftotext` and `prlimit` were present on the verified Fedora installation.
@@ -44,3 +69,5 @@ A single warmed development snapshot showed approximately 65 MiB RSS for Uvicorn
 ## Phase 2 verification
 
 On Fedora, 20 backend and four frontend tests passed, along with ESLint, strict TypeScript checking and a production build. Headless Chrome exercised profile unlock, manual creation and editing, synthetic PDF upload, proposal editing, replacement and rejection, mocked GitHub repository review, persistence across a process restart, full profile deletion and locking. This browser run used a disposable database. The migrated development workspace reported revision 0002_profile. Direct Swagger navigation succeeded, and cross-site HTTP requests and direct Vite filesystem access to the private key and SQLite file returned 403.
+
+The Markdown extension passed 35 backend tests, five frontend tests, lint, TypeScript and the production build. A disposable Chrome workspace verified template download, import, bulk approval, verified export and conflict resolution after editing and reimporting the exported file. A synthetic local Ollama request returned a field suggestion. The live database remains at revision 0002_profile.

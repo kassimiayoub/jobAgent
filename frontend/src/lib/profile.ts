@@ -1,6 +1,6 @@
 export type Section = {key:string; label:string; group:string; multiple:boolean; fields:Record<string,string>}
 export type Fact = {section:string; value:string; fields:Record<string,string>}
-export type ProfileItem = Fact & {id:number; source:string}
+export type ProfileItem = Fact & {id:number; source:string; status?:"ready"|"duplicate"|"conflict"|"needs_review"; matches?:number[]}
 export type ProfileData = {
   revision:number; entries:ProfileItem[]; proposals:ProfileItem[]; completeness:number
   missing:string[]; pdfs:{id:number; label:string}[]
@@ -23,4 +23,13 @@ export async function profileRequest(path = "", options:RequestInit = {}) {
 export async function loadProfile():Promise<{data:ProfileData,sections:Section[]}> {
   const [data,sections] = await Promise.all(["","/sections"].map(async path => (await profileRequest(path)).json()))
   return {data,sections}
+}
+
+export async function downloadProfileFile(path:string, filename:string) {
+  const url = URL.createObjectURL(await (await profileRequest(path)).blob())
+  const link = document.createElement("a")
+  link.href = url
+  link.download = filename
+  link.click()
+  setTimeout(()=>URL.revokeObjectURL(url),1000)
 }

@@ -9,8 +9,10 @@ from sqlalchemy.orm import Session
 
 from app.profile import store
 from app.profile.imports import PDF_LIMIT, github_candidates, pdf_candidates
+from app.profile.markdown import MARKDOWN_LIMIT, markdown_document, parse_markdown
+from app.profile.suggestion import Suggestion, suggest_section
 from app.profile.models import CV
-from app.profile.schema import CATALOG, GithubInput, Save, Snapshot
+from app.profile.schema import Approve, CATALOG, GithubInput, Save, Snapshot
 
 router = APIRouter(
     prefix="/api/profile", tags=["Profile"],
@@ -117,3 +119,66 @@ async def import_github(data: GithubInput, request: Request):
         with store.change(request.app.state.engine, "GitHub import ready for review") as db:
             store.stage(db, rows)
     return {"proposals":len(rows)}
+
+
+@router.get("/markdown/template")
+def template():
+    return markdown_download(markdown_document([], template=True))
+
+
+@router.get("/markdown/export")
+def export_profile(request: Request):
+    with Session(request.app.state.engine) as db:
+        return markdown_download(markdown_document(store.verified_entries(db)))
+
+
+def markdown_download(content: str):
+    return Response(content, media_type="text/markdown; charset=utf-8", headers={
+        "Content-Disposition": 'attachment; filename="PROFILE.md"', "X-Content-Type-Options":"nosniff"})
+
+
+@router.post("/imports/markdown", status_code=201)
+async def import_markdown(request: Request):
+    if request.headers.get("content-type", "").split(";")[0] not in {"text/markdown","text/plain"}:
+        raise HTTPException(415, "Upload a Markdown or plain-text document")
+    name = unquote(request.headers.get("x-profile-name", "PROFILE.md"))
+    if (not name.isprintable() or len(name) > 150 or "/" in name or "\\" in name
+            or Path(name).suffix.lower() not in {".md",".txt"}):
+        raise HTTPException(422, "Choose a .md or .txt file")
+    lock = request.app.state.import_lock
+    if lock.locked():
+        raise HTTPException(409, "Another import is running")
+    async with lock:
+        data = bytearray()
+        async for chunk in request.stream():
+            if len(data) + len(chunk) > MARKDOWN_LIMIT:
+                raise HTTPException(413, "Maximum Markdown size is 2 MiB")
+            data.extend(chunk)
+        try:
+            proposals = await asyncio.to_thread(parse_markdown, data, name)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+        if not proposals:
+            raise HTTPException(422, "Fill in at least one profile entry")
+        with store.change(request.app.state.engine, "Markdown import reviewed for duplicates") as db:
+            return store.stage_markdown(db, proposals)
+
+
+@router.post("/proposals/approve", status_code=204)
+def approve_proposals(data: Approve, request: Request):
+    with store.change(request.app.state.engine, "Profile proposals verified", data.revision) as db:
+        store.approve(db, data)
+
+
+@router.post("/proposals/{key}/suggest-section")
+async def suggest(key: int, request: Request) -> Suggestion:
+    with Session(request.app.state.engine) as db:
+        proposal = store.item(db, key, False)
+        if proposal.section != "unassigned":
+            raise HTTPException(422, "Field suggestions are for unclassified text")
+        value = proposal.value
+    lock = request.app.state.suggestion_lock
+    if lock.locked():
+        raise HTTPException(409, "A local suggestion is already running")
+    async with lock:
+        return await suggest_section(value)

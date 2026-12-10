@@ -1,5 +1,5 @@
 """The master profile vocabulary is shared with the dashboard through the API."""
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 import re
@@ -13,13 +13,13 @@ SECTIONS = [
     ("website", "Professional link", "Identity", True, {}),
     ("summary", "Professional summary", "Identity", False, {}),
     ("education", "Education", "Background", True, {"institution":"Institution","dates":"Dates","details":"Details"}),
-    ("experience", "Professional experience", "Background", True, {"employer":"Employer","dates":"Dates","details":"Responsibilities and achievements"}),
+    ("experience", "Professional experience", "Background", True, {"employer":"Employer","dates":"Dates","details":"Responsibilities and achievements","responsibilities":"Responsibilities","technologies":"Technologies"}),
     ("certification", "Certification", "Background", True, {"issuer":"Issuer","date":"Date","details":"Details"}),
     ("skill", "Technical skill", "Skills & languages", True, {"details":"Context"}),
     ("framework", "Framework", "Skills & languages", True, {"details":"Context"}),
     ("programming", "Programming language", "Skills & languages", True, {"details":"Context"}),
     ("language", "Spoken language", "Skills & languages", True, {"level":"Proficiency"}),
-    ("project", "Project", "Projects", True, {"kind":"Academic or personal","url":"Project URL","details":"Description and personal contribution"}),
+    ("project", "Project", "Projects", True, {"kind":"Academic or personal","url":"Project URL","details":"Description and personal contribution","responsibilities":"Responsibilities","features":"Implemented features","technologies":"Technologies"}),
     ("repository", "GitHub repository", "Projects", True, {"url":"Repository URL","description":"Description","languages":"Repository languages","technologies":"Repository technologies","readme":"README excerpt"}),
     ("preference", "Internship preference", "Internship", True, {}),
     ("destination", "Preferred location", "Internship", True, {}),
@@ -76,6 +76,15 @@ class Proposal(Input):
     value: str
     fields: dict[str, str]
     source: str
+
+
+    status: Literal["ready", "duplicate", "conflict", "needs_review"] = "needs_review"
+    matches: list[int] = Field(default_factory=list)
+
+
+class Approve(Input):
+    revision: int = Field(ge=0)
+    ids: list[Annotated[int, Field(gt=0)]] = Field(min_length=1, max_length=500)
 
 
 class Attachment(Input):

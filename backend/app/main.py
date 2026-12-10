@@ -16,6 +16,7 @@ from starlette.responses import JSONResponse
 from app.profile.access import access_key
 from app.profile.api import router
 from app.profile.imports import PDF_LIMIT
+from app.profile.markdown import MARKDOWN_LIMIT
 from app.database import Activity, make_engine
 
 HOSTS = ["localhost", "127.0.0.1"]
@@ -40,6 +41,7 @@ def create_app(directory: Path | None = None) -> FastAPI:
         app.state.engine = make_engine(directory)
         app.state.profile_key = access_key(Path(app.state.engine.url.database).parent)
         app.state.import_lock = asyncio.Lock()
+        app.state.suggestion_lock = asyncio.Lock()
         app.state.browser_session = secrets.token_urlsafe(32)
         try:
             with Session(app.state.engine) as session, session.begin():
@@ -71,6 +73,8 @@ def create_app(directory: Path | None = None) -> FastAPI:
             if request.method == "POST":
                 size = request.headers.get("content-length", "")
                 limit = PDF_LIMIT if request.url.path.endswith("/imports/pdf") else 65536
+                if request.url.path.endswith("/imports/markdown"):
+                    limit = MARKDOWN_LIMIT
                 if not size.isascii() or not size.isdigit() or len(size) > 10 or int(size) > limit:
                     return JSONResponse({"detail":"Missing or excessive request length"}, status_code=413)
             response = await call_next(request)

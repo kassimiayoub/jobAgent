@@ -7,7 +7,8 @@ from sqlalchemy.orm import Session
 
 from app.database import Activity
 from app.profile.models import CV, Item, Master
-from app.profile.schema import Attachment, CATALOG, CORE, Proposal, Record, Save, Snapshot
+from app.profile.review import fingerprint, identities, review_queue
+from app.profile.schema import Approve, Attachment, CATALOG, CORE, Record, Save, Snapshot
 
 
 @contextmanager
@@ -35,9 +36,8 @@ def snapshot(engine) -> Snapshot:
         missing = [CATALOG[key]["label"] for key in CORE if key not in present]
         if not present.intersection({"skill","programming","framework"}):
             missing.append("Technical skill, framework or programming language")
-        pending = db.scalars(select(Item).where(Item.verified.is_(False)).order_by(Item.id))
         return Snapshot(revision=db.get_one(Master, 1).revision, entries=entries,
-                        proposals=[Proposal.model_validate(p, from_attributes=True) for p in pending],
+                        proposals=review_queue(db),
                         pdfs=[Attachment.model_validate(p, from_attributes=True) for p in db.scalars(select(CV))],
                         completeness=round(100 * (1-len(missing)/(len(CORE)+1))), missing=missing)
 
@@ -53,6 +53,11 @@ def save(db: Session, data: Save):
     fact = data.fact
     proposal = item(db, data.proposal_id, False) if data.proposal_id else None
     target = item(db, data.entry_id, True) if data.entry_id else None
+    if proposal and not target:
+        keys = set(identities(fact.section, fact.value, fact.fields))
+        existing = db.scalars(select(Item).where(Item.verified.is_(True), Item.section == fact.section))
+        if any(keys.intersection(identities(row.section, row.value, row.fields)) for row in existing):
+            raise HTTPException(409, "Review the matching verified entry before replacing it")
     if target and target.section != fact.section:
         raise HTTPException(422, "Edit within the existing section")
     if not CATALOG[fact.section]["multiple"]:
@@ -72,7 +77,7 @@ def save(db: Session, data: Save):
 
 def stage(db: Session, candidates: list[dict], pdf: tuple[str, bytes] | None = None):
     count = db.scalar(select(func.count(Item.id)).where(Item.verified.is_(False)))
-    if count + len(candidates) > 250:
+    if count + len(candidates) > 500:
         raise HTTPException(409, "Review existing proposals before importing more")
     if pdf:
         if db.scalar(select(func.count(CV.id))) >= 10:
@@ -84,3 +89,27 @@ def stage(db: Session, candidates: list[dict], pdf: tuple[str, bytes] | None = N
 def clear(db: Session):
     db.execute(delete(Item))
     db.execute(delete(CV))
+
+def stage_markdown(db: Session, candidates: list[dict]) -> dict:
+    existing = db.execute(select(Item.section, Item.value, Item.fields))
+    seen = {fingerprint(*row) for row in existing}
+    unique = []
+    for row in candidates:
+        key = fingerprint(row["section"], row["value"], row["fields"])
+        if key not in seen:
+            unique.append(row)
+            seen.add(key)
+    stage(db, unique)
+    return {"proposals": len(unique), "duplicates": len(candidates)-len(unique)}
+
+
+def approve(db: Session, batch: Approve):
+    ready = {p.id for p in review_queue(db) if p.status == "ready"}
+    selected = set(batch.ids)
+    if len(selected) != len(batch.ids) or not selected <= ready:
+        raise HTTPException(409, "One or more proposals require individual review")
+    count = db.scalar(select(func.count(Item.id)).where(Item.verified.is_(True)))
+    if count + len(selected) > 500:
+        raise HTTPException(409, "Profile holds up to 500 verified entries")
+    for row in db.scalars(select(Item).where(Item.id.in_(selected))):
+        row.verified = True

@@ -2,8 +2,9 @@ import { useState } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { CheckCheck, FileText, Github, LockKeyhole, Plus } from "lucide-react"
 import { Card } from "@/components/ui/card"
+import { MarkdownImport } from "@/components/MarkdownImport"
 import { ProfileEditor, type Editing } from "@/components/ProfileEditor"
-import { loadProfile, profileRequest, ProfileError, type ProfileItem } from "@/lib/profile"
+import { downloadProfileFile, loadProfile, profileRequest, ProfileError, type ProfileItem } from "@/lib/profile"
 
 export function Profile() {
   const client = useQueryClient()
@@ -17,13 +18,13 @@ export function Profile() {
   const [target,setTarget] = useState("")
   const [key,setKey] = useState("")
   const [page,setPage] = useState(0)
-  async function perform(action:()=>Promise<void>, message:string) {
+  async function perform(action:()=>Promise<void|string>, message:string) {
     setBusy(true); setError(""); setNotice("")
     try {
-      await action()
+      const result = await action()
       setEditor(null)
       await client.invalidateQueries({queryKey:["profile"]})
-      setNotice(message)
+      setNotice(result ?? message)
     } catch (issue) {
       setError(issue instanceof Error ? issue.message : "Request failed")
       if (issue instanceof ProfileError && [401,409].includes(issue.status)) {
@@ -47,11 +48,13 @@ export function Profile() {
   const groups = [...new Set(sections.map(s=>s.group))]
   const revision = data.revision
   function open(item:ProfileItem,mode:"edit"|"review") {
-    setError("");setEditor({mode,id:item.id,initial:{section:item.section,value:item.value,fields:item.fields},revision})
+    setError("");setEditor({mode,id:item.id,matches:item.matches,initial:{section:item.section,value:item.value,fields:item.fields},revision})
   }
   function remove(path:string, message:string) {
     void perform(async()=>{await profileRequest(path+"?revision="+revision,{method:"DELETE"})},message)
   }
+  const ready = data.proposals.filter(item=>item.status==="ready")
+  const statusLabels = {ready:"Ready to approve", conflict:"Conflicting information", duplicate:"Duplicate", needs_review:"Needs individual review"}
   const reviewPage = Math.min(page, Math.max(0,Math.ceil(data.proposals.length/8)-1))
   return <div className="profile"><Card className="panel completeness"><header><div><h2>Profile completeness</h2><p>{data.entries.length} verified entries</p></div><strong>{data.completeness}%</strong></header>
     <progress max={100} value={data.completeness} aria-label="Profile completeness"/>
@@ -59,7 +62,9 @@ export function Profile() {
     <div className="profile-tabs">{["Verified profile","Import & review"].map(t=><button key={t} aria-pressed={t===tab} onClick={()=>{setTab(t);setError("");setNotice("")}}>{t}{t.startsWith("Import") && !!data.proposals.length && " ("+data.proposals.length+")"}</button>)}
       <button disabled={busy} onClick={()=>void perform(async()=>{await profileRequest("/lock",{method:"POST",body:""})},"")}>Lock profile</button></div>
     {!editor && error && <p role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}
-    {tab==="Verified profile" ? <Card className="panel"><header><h2>Master profile</h2><CheckCheck size={20}/></header>
+    {tab==="Verified profile" ? <Card className="panel"><header><h2>Master profile</h2><button disabled={busy} onClick={()=>void perform(
+          ()=>downloadProfileFile("/markdown/export","PROFILE.md"),"Verified profile exported"
+        )}><CheckCheck size={16}/> Export profile as Markdown</button></header>
       <div className="group-picker">{groups.map(g=><button key={g} aria-pressed={g===group} onClick={()=>setGroup(g)}>{g}</button>)}</div>
       {sections.filter(s=>s.group===group).map(s=>{
         const records=data.entries.filter(i=>i.section===s.key)
@@ -82,9 +87,14 @@ export function Profile() {
           await profileRequest("/imports/github",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({target})})
           setTarget("")
         },"GitHub import ready for review")}}><label>GitHub username or repository<input required maxLength={180} value={target} onChange={e=>setTarget(e.target.value)}/></label><button disabled={busy}>Import for review</button></form>
-      </Card></div><Card className="panel"><header><h2>Review queue</h2><span>{data.proposals.length} pending</span></header><p>Repository languages and technologies describe the codebase. Verify personal contributions separately.</p>
+      </Card><MarkdownImport busy={busy} perform={perform}/></div><Card className="panel"><header><h2>Review queue</h2><span>{data.proposals.length} pending</span></header><p>Repository languages and technologies describe the codebase. Verify personal contributions separately.</p>
+      {ready.length>0 && <button disabled={busy} onClick={()=>{
+        if (!window.confirm(`Approve all ${ready.length} ready proposals across the review queue? Each will become a new verified entry.`)) return
+        void perform(async()=>{await profileRequest("/proposals/approve",{method:"POST",headers:{"Content-Type":"application/json"},
+          body:JSON.stringify({revision,ids:ready.map(item=>item.id)})})},"Ready proposals approved")
+      }}>Approve all ready proposals ({ready.length})</button>}
       {!data.proposals.length && <p>No information awaiting review.</p>}{data.proposals.slice(reviewPage*8,reviewPage*8+8).map(i=><article key={i.id}><small>{sections.find(s=>s.key===i.section)?.label ?? "Choose a profile field"} · {i.source}</small>
-        <p>{i.value}</p><div className="profile-actions"><button disabled={busy} onClick={()=>open(i,"review")}>Review</button><button disabled={busy} onClick={()=>remove("/proposals/"+i.id,"Proposal rejected")}>Reject</button></div></article>)}
+        <p>{i.value}</p>{i.status && <small>{statusLabels[i.status]}</small>}<div className="profile-actions"><button disabled={busy} onClick={()=>open(i,"review")}>Review</button><button disabled={busy} onClick={()=>remove("/proposals/"+i.id,"Proposal rejected")}>Reject</button></div></article>)}
       {data.proposals.length>8 && <div className="profile-actions"><button disabled={!reviewPage} onClick={()=>setPage(reviewPage-1)}>Previous</button><button disabled={(reviewPage+1)*8>=data.proposals.length} onClick={()=>setPage(reviewPage+1)}>Next</button></div>}</Card>
       <Card className="panel"><h2>Source PDFs</h2>{!data.pdfs.length && <p>No saved PDFs.</p>}{data.pdfs.map(doc=><article key={doc.id}><b>{doc.label}</b><div className="profile-actions"><button disabled={busy} onClick={()=>void perform(async()=>{
         const url=URL.createObjectURL(await (await profileRequest("/pdfs/"+doc.id)).blob())
