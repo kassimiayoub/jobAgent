@@ -1,0 +1,26 @@
+export type Section = {key:string; label:string; group:string; multiple:boolean; fields:Record<string,string>}
+export type Fact = {section:string; value:string; fields:Record<string,string>}
+export type ProfileItem = Fact & {id:number; source:string}
+export type ProfileData = {
+  revision:number; entries:ProfileItem[]; proposals:ProfileItem[]; completeness:number
+  missing:string[]; pdfs:{id:number; label:string}[]
+}
+export class ProfileError extends Error {
+  constructor(message:string, readonly status:number) { super(message) }
+}
+export async function profileRequest(path = "", options:RequestInit = {}) {
+  const response = await fetch("/api/profile"+path,{
+    ...options, cache:"no-store", signal:AbortSignal.timeout(45000),
+    headers:{"X-JobAgent-Client":"dashboard", ...options.headers},
+  })
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}))
+    const message = typeof body.detail === "string" ? body.detail : body.detail?.[0]?.msg
+    throw new ProfileError(message ?? "Request failed. Check the backend connection.",response.status)
+  }
+  return response
+}
+export async function loadProfile():Promise<{data:ProfileData,sections:Section[]}> {
+  const [data,sections] = await Promise.all(["","/sections"].map(async path => (await profileRequest(path)).json()))
+  return {data,sections}
+}

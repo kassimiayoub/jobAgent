@@ -20,3 +20,4 @@ secrets/
 *.pem
 *credentials*.json
 *token*.json
+profile.key

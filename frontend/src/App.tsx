@@ -5,6 +5,7 @@ import { Card } from "@/components/ui/card"
 import { modules } from "@/lib/modules"
 import { useWorkspace } from "@/lib/workspace"
 import { Dashboard } from "@/pages/Dashboard"
+import { Profile } from "@/pages/Profile"
 import { Journal } from "@/pages/Journal"
 
 export default function App() {
@@ -32,7 +33,7 @@ export default function App() {
     <div className="body"><div className="bar"><button className="desktop" aria-label="Toggle sidebar" aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)}><PanelLeft size={18}/></button>
       <button className="mobile" aria-label="Toggle navigation" aria-expanded={mobile} onClick={() => setMobile(!mobile)}>{mobile ? <X/> : <Menu/>}</button><span>Workspace</span><ChevronRight size={14}/><strong>{page?.title ?? "Page unavailable"}</strong><button className="theme" onClick={() => setDark(!dark)} aria-label={'Use '+(dark?'light':'dark')+' theme'}>{dark ? <Sun size={18}/> : <Moon size={18}/>}</button></div>
     <main id="main"><div className="heading"><div><h1>{page?.title ?? "Page unavailable"}</h1><p>{page?.detail ?? "This workspace route could not be found."}</p></div><span role="status" className={'connection '+(connected?'online':'')}><i/>{status}</span></div>
-    {pathname === "/" ? <Dashboard entries={journal.data ?? []} loading={journal.isPending} error={journal.isError}/> : pathname === "/activity" ? <Journal/> :
+    {pathname === "/" ? <Dashboard entries={journal.data ?? []} loading={journal.isPending} error={journal.isError}/> : pathname === "/activity" ? <Journal/> : pathname === "/profile" ? <Profile/> :
       <Card className="panel placeholder">{page ? <page.icon size={32}/> : <CircleHelp/>}<h2>{page ? "Planned for Phase "+page.phase : "Unknown route"}</h2><Link to="/">Return to overview →</Link></Card>}
     <footer><Server size={14}/> Local workspace <span>JobAgent · v0.1</span></footer></main></div>
   </div>

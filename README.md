@@ -1,6 +1,6 @@
 # JobAgent
 
-A local-first internship workspace for Fedora. Phase 1 provides the dashboard, API health and persistent activity. Future modules have navigable empty states. No personal account setup is needed.
+A local-first internship workspace for Fedora. The dashboard provides API health, persistent activity, a verified professional profile and a review queue for CV and public GitHub imports. Future modules have navigable empty states. No personal account setup is needed.
 
 ## Start
 
@@ -15,6 +15,20 @@ Setup installs the locked dependencies. Development startup applies pending migr
 
 SQLite lives in data/ by default. Copy .env.example to .env to set a private data location. Treat .env as a trusted local shell file. Keep backups of the data directory with the services stopped. The development launcher is intended for a single local user.
 
+## Professional profile
+
+Open **My profile** in the sidebar. To unlock it, read the owner-only access key locally with `cat data/profile.key` from the project root. When using JOBAGENT_DATA_DIR, read profile.key there instead. Paste it into the password field. The browser keeps an HTTP-only session cookie. Use **Lock profile** when finished. Restarting the backend requires unlocking again.
+
+- **Enter verified information.** Choose a group, select **Add**, enter the fact and save. Use **Edit** or **Delete** beside an existing entry. Screening questions require an answer. Completeness counts nine core categories, including one technical skill, framework or programming language. Optional credentials and work history are welcome at any time.
+- **Import a CV.** Open **Import & review → Choose PDF**. Select a text-based PDF up to 5 MiB. The local Poppler `pdftotext` executable extracts selectable text. Common English and French headings suggest fields. Unrecognized lines require a field selection. Image-only or encrypted documents require a text-based export. The original PDF is saved locally and can be downloaded or removed under **Source PDFs**.
+- **Import public GitHub data.** Enter a username or `owner/repository`, or paste its public GitHub URL. A username imports public profile fields and up to three recently updated owned repositories. Import additional repositories individually. Each repository proposal includes its description, reported languages, topics and recognized README technology mentions, and up to 6000 characters of README text when available. Only the public identifier is sent to GitHub. The integration uses anonymous requests.
+- **Review proposals.** Choose **Review**, check the field, edit the text or repository metadata and select **Save as verified**. A singleton field with an existing value shows that value and requires **Confirm replacement**. **Reject** discards a proposal. Unreviewed items survive restarts and contribute nothing to completeness. Repository evidence stays in Projects. Record skills and personal contributions separately.
+- **Remove data.** Removing a source PDF preserves its existing entries and proposals. **Delete entire profile** clears verified entries, pending proposals and stored PDFs together. Existing backups are independent copies.
+
+### Profile API and local storage
+
+The protected API is under `/api/profile`. Swagger's **Authorize** accepts the local key through the `X-JobAgent-Key` header. The dashboard uses the Vite proxy and a same-origin session. The API requires the current profile revision on edits, confirmations, rejections and deletions. A conflict prompts a fresh review. Imported binary data lives inside SQLite in the ignored data directory. The PDF parser uses private temporary storage, a 256 MiB address-space limit, a 256 KiB text-output limit, a CPU limit and a 10-second wall timeout. One import runs at a time. Both `pdftotext` and `prlimit` were present on the verified Fedora installation.
+
 ## Verify
 
 Run ./scripts/check for backend tests, frontend tests, ESLint, strict TypeScript checking and a production build. The tests use temporary SQLite databases. See ARCHITECTURE.md for dependency decisions, ROADMAP.md for acceptance criteria and AGENTS.md for engineering constraints.
@@ -26,3 +40,7 @@ Verified on Python 3.12.16, uv 0.13.13, Node 24.19.0 and npm 11.17.0. The lock f
 Three backend tests cover migrations, readiness, restart persistence, cursor pagination, host/origin checks and WebSocket activity. Two frontend tests cover the live status display, service failure and module navigation. ESLint, TypeScript and the Vite production build passed. A separate headless Chrome run rendered a persisted startup event and the connected status. A socket client received an activity notification through the Vite proxy.
 
 A single warmed development snapshot showed approximately 65 MiB RSS for Uvicorn and 135 MiB for the Vite process. These are process readings, excluding the browser, helper processes and any future inference. Model and document-generation peaks require separate measurement in their respective phases. Starlette currently emits a test-client deprecation warning for HTTPX. The npm install also reports an end-of-support warning for ESLint 9. Review the lint and test toolchain during the next dependency update.
+
+## Phase 2 verification
+
+On Fedora, 20 backend and four frontend tests passed, along with ESLint, strict TypeScript checking and a production build. Headless Chrome exercised profile unlock, manual creation and editing, synthetic PDF upload, proposal editing, replacement and rejection, mocked GitHub repository review, persistence across a process restart, full profile deletion and locking. This browser run used a disposable database. The migrated development workspace reported revision 0002_profile. Direct Swagger navigation succeeded, and cross-site HTTP requests and direct Vite filesystem access to the private key and SQLite file returned 403.
