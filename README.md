@@ -1,6 +1,6 @@
 # JobAgent
 
-A local-first internship workspace for Fedora. The dashboard provides API health, persistent activity, a verified professional profile and a review queue for Markdown, CV and public GitHub imports. Future modules have navigable empty states. No personal account setup is needed.
+A local-first internship workspace for Fedora. The dashboard provides internship discovery, workspace activity and a verified professional profile with reviewed Markdown, CV and GitHub imports. Future modules have navigable empty states. No personal account setup is needed.
 
 ## Start
 
@@ -54,6 +54,23 @@ A structured project entry can use this layout:
 
 The protected API is under `/api/profile`. Swagger's **Authorize** accepts the local key through the `X-JobAgent-Key` header. The dashboard uses the Vite proxy and a same-origin session. The API requires the current profile revision on edits, confirmations, rejections and deletions. A conflict prompts a fresh review. Imported binary data lives inside SQLite in the ignored data directory. The PDF parser uses private temporary storage, a 256 MiB address-space limit, a 256 KiB text-output limit, a CPU limit and a 10-second wall timeout. One import runs at a time. Both `pdftotext` and `prlimit` were present on the verified Fedora installation.
 
+## Internship discovery
+
+Unlock **My profile**, then open **Internship discovery**. Check the search keyword, location, contract and publication window before selecting **Search now**. The initial form uses verified internship preferences, preferred locations and a recognizable duration. The keyword list includes French and English software internships and Stage PFE. Verified skills are available for filtering. **Use last search** restores the previous configuration.
+
+Select one or more permitted sources. A search makes a bounded pass through each source in sequence. History shows the current source, progress, new and existing opportunities, filtered counts and individual errors. **Cancel search** stops the current worker. Results from previously completed sources remain saved. A restarted backend marks unfinished searches interrupted.
+
+| Source | Coverage and access |
+|---|---|
+| Devoteam via SmartRecruiters | Public employer postings. Queries support keywords and country or city filters, including Morocco and France. The adapter reads the original description and application link for up to the requested number of listings. [Posting API](https://developers.smartrecruiters.com/docs/posting-api) |
+| Screeningpass | Anonymous French internship and apprenticeship searches, including final-year and duration filters. Availability and anonymous offer quotas are provider-controlled. [Service documentation](https://www.screeningpass.ai/en-us/guides/job-search-api-mcp/) |
+| Arbeitnow | One page of the public European feed per search. Keywords and locations are filtered locally. European coverage varies by day. [Public feed documentation](https://www.arbeitnow.com/blog/job-board-api) |
+| HelloWork | Optional native JobSpy search-card parser. Enable JOBAGENT_HELLOWORK_LICENSED only if the operator has permission covering this automated access. The adapter reads one search page; cards may omit descriptions. |
+
+The results table supports title/company and location filters, status, sorting and pagination. Open a position to read the source description and follow its application link. **Shortlist**, **Dismiss** and **Restore** persist local decisions. Overview counts discovered jobs and non-dismissed jobs with positive deterministic priority. Priority adds two points each for software and final-year terms and up to five for verified skill mentions. This phase makes no AI calls.
+
+Use zero for any publication age or duration. A strict date or duration filter excludes listings without sufficient evidence. A location of Remote requires explicit remote metadata. The result limit caps accepted listings per source; bounded source pages can return fewer. Search terms and requested location may be sent to the selected provider. Full profile records and screening answers stay local. Provider names indicate listing provenance. Automated tests and live verification use separate temporary databases.
+
 ## Verify
 
 Run ./scripts/check for backend tests, frontend tests, ESLint, strict TypeScript checking and a production build. The tests use temporary SQLite databases. See ARCHITECTURE.md for dependency decisions, ROADMAP.md for acceptance criteria and AGENTS.md for engineering constraints.
@@ -71,3 +88,9 @@ A single warmed development snapshot showed approximately 65 MiB RSS for Uvicorn
 On Fedora, 20 backend and four frontend tests passed, along with ESLint, strict TypeScript checking and a production build. Headless Chrome exercised profile unlock, manual creation and editing, synthetic PDF upload, proposal editing, replacement and rejection, mocked GitHub repository review, persistence across a process restart, full profile deletion and locking. This browser run used a disposable database. The migrated development workspace reported revision 0002_profile. Direct Swagger navigation succeeded, and cross-site HTTP requests and direct Vite filesystem access to the private key and SQLite file returned 403.
 
 The Markdown extension passed 35 backend tests, five frontend tests, lint, TypeScript and the production build. A disposable Chrome workspace verified template download, import, bulk approval, verified export and conflict resolution after editing and reimporting the exported file. A synthetic local Ollama request returned a field suggestion. The live database remains at revision 0002_profile.
+
+## Phase 3 verification
+
+On the pinned Python 3.12 environment, 46 backend and six frontend tests passed. ESLint, strict TypeScript, the Vite production build and Alembic's schema comparison passed. The migrated workspace reports revision 0003_discovery. The pre-migration backup and upgraded database had identical rows in all four pre-existing application tables; SQLite integrity and foreign-key checks passed.
+
+An isolated Chrome session searched Devoteam's public postings, stored one live French internship, viewed its details, shortlisted it and verified the Overview total. That temporary database was discarded. Screeningpass timed out during its live probe; its adapter was tested with a mocked API contract. The licensed HelloWork parser was exercised with a synthetic card. The existing Starlette HTTPX test-client deprecation warning remains.

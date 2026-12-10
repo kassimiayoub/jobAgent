@@ -24,6 +24,7 @@ export function useWorkspace() {
       socket.onmessage = (event) => {
         if (JSON.parse(event.data).type === "activity") {
           void client.invalidateQueries({queryKey:["activity"]})
+          void client.invalidateQueries({queryKey:["discovery"]})
           void client.invalidateQueries({queryKey:["health"]})
         }
       }

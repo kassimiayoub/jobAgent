@@ -60,3 +60,9 @@ footer {display:flex;align-items:center;gap:7px;margin-top:28px;font-size:11px;c
 .profile-section article:first-of-type {border-top:0}.profile article {overflow-wrap:anywhere}.profile article p,.profile article b {white-space:pre-wrap}.profile article summary {cursor:pointer;font-size:13px;font-weight:550}
 .profile-actions {margin-top:8px}.profile-dialog {color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:14px;width:min(500px,94vw);max-height:85dvh;overflow:auto;padding:22px;margin:auto}.profile-dialog::backdrop {background:#09251d80}
 .profile-dialog textarea {min-height:58px}.profile-dialog h2 {font-size:20px;font-weight:600}.profile [role=alert],.profile-dialog [role=alert] {color:var(--ink);padding:10px;border-left:3px solid #b78340}
+
+.discovery-fields {display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}
+.discovery select {background:var(--paper);border:1px solid var(--line);border-radius:7px;padding:8px;color:var(--ink);width:100%}
+.discovery .source-check {display:inline-flex;align-items:center;margin-right:18px;gap:6px}
+.discovery .source-check input {width:auto}.job-table {overflow-x:auto}
+.job-table table {border-collapse:collapse;width:100%;font-size:13px}.job-table th,.job-table td {text-align:left;border-bottom:1px solid var(--line);padding:9px 6px}.job-table a {color:var(--accent);text-decoration:underline}

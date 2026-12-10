@@ -17,6 +17,8 @@ from app.profile.access import access_key
 from app.profile.api import router
 from app.profile.imports import PDF_LIMIT
 from app.profile.markdown import MARKDOWN_LIMIT
+from app.discovery.api import router as discovery_router
+from app.discovery.service import Discovery
 from app.database import Activity, make_engine
 
 HOSTS = ["localhost", "127.0.0.1"]
@@ -43,15 +45,18 @@ def create_app(directory: Path | None = None) -> FastAPI:
         app.state.import_lock = asyncio.Lock()
         app.state.suggestion_lock = asyncio.Lock()
         app.state.browser_session = secrets.token_urlsafe(32)
+        app.state.discovery = Discovery(app.state.engine)
         try:
             with Session(app.state.engine) as session, session.begin():
                 session.add(Activity(message="Workspace service started", created_at=datetime.now(UTC)))
             yield
         finally:
+            await app.state.discovery.stop()
             app.state.engine.dispose()
 
     app = FastAPI(title="JobAgent", version="0.1.0", lifespan=lifespan)
     app.include_router(router)
+    app.include_router(discovery_router)
     app.add_middleware(CORSMiddleware, allow_origins=ORIGINS, allow_methods=["GET"])
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=HOSTS)
 
@@ -88,7 +93,7 @@ def create_app(directory: Path | None = None) -> FastAPI:
             with app.state.engine.connect() as connection:
                 revision = connection.scalar(text("SELECT version_num FROM alembic_version"))
                 connection.execute(select(Activity.id).limit(1))
-                if revision == "0002_profile":
+                if revision == "0003_discovery":
                     return Health(status="ready", database="connected", revision=revision)
         except SQLAlchemyError:
             pass

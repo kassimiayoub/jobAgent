@@ -60,7 +60,7 @@ export function Profile() {
     <progress max={100} value={data.completeness} aria-label="Profile completeness"/>
     <p>{data.missing.length ? "Still needed · "+data.missing.join(", ") : "Core professional information is complete."}</p></Card>
     <div className="profile-tabs">{["Verified profile","Import & review"].map(t=><button key={t} aria-pressed={t===tab} onClick={()=>{setTab(t);setError("");setNotice("")}}>{t}{t.startsWith("Import") && !!data.proposals.length && " ("+data.proposals.length+")"}</button>)}
-      <button disabled={busy} onClick={()=>void perform(async()=>{await profileRequest("/lock",{method:"POST",body:""})},"")}>Lock profile</button></div>
+      <button disabled={busy} onClick={()=>void perform(async()=>{await profileRequest("/lock",{method:"POST",body:""});client.removeQueries({queryKey:["discovery"]})},"")}>Lock profile</button></div>
     {!editor && error && <p role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}
     {tab==="Verified profile" ? <Card className="panel"><header><h2>Master profile</h2><button disabled={busy} onClick={()=>void perform(
           ()=>downloadProfileFile("/markdown/export","PROFILE.md"),"Verified profile exported"

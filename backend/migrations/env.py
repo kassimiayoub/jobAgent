@@ -4,6 +4,8 @@ from app.database import Base, make_engine
 
 from app.profile import models  # register profile tables for migration comparison
 
+from app.discovery import models as discovery_models  # register discovery metadata
+
 engine = make_engine()
 with engine.connect() as connection:
     context.configure(connection=connection, target_metadata=Base.metadata, render_as_batch=True)

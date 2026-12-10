@@ -1,0 +1,49 @@
+from datetime import date, datetime
+from sqlalchemy import JSON, Index, Text, UniqueConstraint, text
+from sqlalchemy.orm import Mapped, mapped_column
+from app.database import Base
+
+
+class Job(Base):
+    __tablename__ = "discovered_job"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    __table_args__ = (UniqueConstraint("source", "external_id"),)
+    external_id: Mapped[str | None]
+    listing_url: Mapped[str]
+    identity: Mapped[str] = mapped_column(index=True)
+    canonical_url: Mapped[str] = mapped_column(unique=True)
+    title: Mapped[str]
+    company: Mapped[str]
+    location: Mapped[str]
+    published: Mapped[date | None] = mapped_column(index=True)
+    url: Mapped[str]
+    source: Mapped[str]
+    description: Mapped[str] = mapped_column(Text, deferred=True)
+    original_description: Mapped[str] = mapped_column(Text, deferred=True)
+    skills: Mapped[list] = mapped_column(JSON)
+    priority: Mapped[int] = mapped_column(index=True)
+    state: Mapped[str] = mapped_column(default="discovered", index=True)
+
+
+class Search(Base):
+    __tablename__ = "discovery_search"
+    __table_args__ = (
+        Index(
+            "uq_discovery_active",
+            "status",
+            unique=True,
+            sqlite_where=text("status='running'"),
+        ),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    started: Mapped[datetime]
+    status: Mapped[str]
+    config: Mapped[dict] = mapped_column(JSON)
+    reports: Mapped[list] = mapped_column(JSON)
+    current: Mapped[str | None]
+
+
+class SourceLimit(Base):
+    __tablename__ = "discovery_source_limit"
+    source: Mapped[str] = mapped_column(primary_key=True)
+    available: Mapped[float]

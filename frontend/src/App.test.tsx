@@ -7,7 +7,7 @@ import App from "./App"
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 function mount(ready: boolean) {
   vi.stubGlobal("WebSocket", class {close() {}})
-  vi.stubGlobal("fetch", async (url:string) => Response.json(url.includes("health")
+  vi.stubGlobal("fetch", async (url:string) => url.includes("/profile/discovery") ? Response.json({detail:"Locked"},{status:401}) : Response.json(url.includes("health")
     ? {status:"ready",database:"connected",revision:"0001_workspace"} : [],
     {status:ready ? 200 : 503}))
   const client = new QueryClient({defaultOptions:{queries:{retryDelay:1}}})
@@ -17,7 +17,7 @@ it("shows health and opens the discovery empty state", async () => {
   mount(true)
   expect(await screen.findByText("Backend connected")).toBeTruthy()
   fireEvent.click(screen.getByRole("link",{name:"Internship discovery"}))
-  expect(screen.getByRole("heading",{name:"Planned for Phase 3"})).toBeTruthy()
+  expect(await screen.findByText("Unlock My profile to use discovery →")).toBeTruthy()
 })
 it("reports backend failure", async () => {
   mount(false)
