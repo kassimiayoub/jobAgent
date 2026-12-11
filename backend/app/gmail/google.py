@@ -21,11 +21,18 @@ BASE = "https://gmail.googleapis.com/gmail/v1/users/me"
 
 
 class Google:
+    folder = "gmail"
+    read_scopes = (READ,)
+    write_scopes = (READ, SEND)
+
+    def identify(self, credentials):
+        return self.call(credentials.token, "GET", "/profile")["emailAddress"]
+
     def __init__(self, directory):
-        self.directory = Path(directory) / "gmail"
+        self.directory = Path(directory) / self.folder
         self.directory.mkdir(mode=0o700, exist_ok=True)
         if self.directory.is_symlink() or self.directory.stat().st_mode & 0o077:
-            raise RuntimeError("Gmail directory must be private")
+            raise RuntimeError("OAuth directory must be private")
         self.lock = Lock()
         self.pending = None
         self.error = None
@@ -52,7 +59,7 @@ class Google:
             return dict(
                 configured=(self.directory / "client.json").is_file(),
                 account=info.get("account"),
-                sending=SEND in info.get("scopes", []),
+                sending=set(self.write_scopes) <= set(info.get("scopes", [])),
                 pending=bool(self.pending),
                 error=self.error,
             )
@@ -67,9 +74,10 @@ class Google:
                 auth_uri="https://accounts.google.com/o/oauth2/auth",
                 token_uri="https://oauth2.googleapis.com/token",
             )
+            requested = self.write_scopes if send else self.read_scopes
             flow = Flow.from_client_config(
                 {"installed": config},
-                scopes=[READ, SEND] if send else [READ],
+                scopes=requested,
                 autogenerate_code_verifier=True,
             )
             owner = self
@@ -120,19 +128,15 @@ class Google:
                 flow.fetch_token(code=server.result, timeout=15)
                 creds = flow.credentials
                 scopes = set(creds.granted_scopes or creds.scopes or [])
-                if (
-                    not creds.refresh_token
-                    or READ not in scopes
-                    or (send and SEND not in scopes)
-                ):
+                if not creds.refresh_token or not set(requested) <= scopes:
                     raise ValueError
-                account = owner.call(creds.token, "GET", "/profile")["emailAddress"]
+                account = owner.identify(creds)
                 if expected_account and account.casefold() != expected_account.casefold():
                     raise ValueError
                 with owner.lock:
                     if owner.pending == state:
                         info = json.loads(creds.to_json())
-                        info.update(account=account, scopes=[READ, SEND] if send else [READ])
+                        info.update(account=account, scopes=list(requested))
                         owner.save(info)
             except Exception:
                 with owner.lock:
@@ -154,10 +158,10 @@ class Google:
             self.error = None
             (self.directory / "token.json").unlink(missing_ok=True)
 
-    def access(self, send=False):
+    def credentials(self, send=False):
         with self.lock:
             info = self.read("token.json")
-            if send and SEND not in info["scopes"]:
+            if send and not set(self.write_scopes) <= set(info["scopes"]):
                 raise PermissionError
             creds = Credentials.from_authorized_user_info(info)
             if not creds.valid:
@@ -166,10 +170,23 @@ class Google:
                     json.loads(creds.to_json())
                     | {"account": info["account"], "scopes": info["scopes"]}
                 )
-            return info["account"], creds.token
+            return info["account"], creds
 
-    def call(self, token, method, path, **kwargs):
+    def access(self, send=False):
+        account, creds = self.credentials(send)
+        return account, creds.token
+
+    def call(self, token, method, path, limit=None, **kwargs):
         with httpx.Client(timeout=12, trust_env=False) as client:
+            if limit is not None:
+                with client.stream(method, BASE + path, headers={"Authorization": "Bearer " + token}, **kwargs) as response:
+                    response.raise_for_status()
+                    body = bytearray()
+                    for chunk in response.iter_bytes():
+                        if len(body) + len(chunk) > limit:
+                            raise ValueError("Gmail response exceeds size limit")
+                        body.extend(chunk)
+                    return json.loads(body)
             result = client.request(
                 method,
                 BASE + path,

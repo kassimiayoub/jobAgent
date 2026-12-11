@@ -164,3 +164,18 @@ Applications use manual handoff. Overview totals count confirmed submissions and
 5. Select **Prepare reply** or choose an existing application and **Prepare email**. Review the recipients, subject, body and selected document versions, save the preview, approve the exact email and confirm sending. An initial application email also requires an approved application package. Open the application tracker to confirm submission separately. If delivery is uncertain, inspect Gmail Sent before taking further action.
 
 **Disconnect** removes the locally stored authorization and retains your local recruitment records. You can also revoke JobAgent's grant in your Google Account. JobAgent reads message headers and Gmail's plain-text snippet. Truncated snippets can omit requirements or dates. Ollama suggestions are optional and local. Synchronization is on demand. Real-account consent and delivery require owner verification. [Gmail synchronization](https://developers.google.com/workspace/gmail/api/guides/sync)
+
+## Google Calendar setup
+
+Enable the Google Calendar API in Google Cloud and create a Desktop OAuth client. For an app in testing, add your account as a test user. Save the client JSON as `calendar/client.json` inside the private workspace with mode 0600.
+
+```sh
+install -d -m 700 data/calendar
+install -m 600 ~/Downloads/YOUR-DESKTOP-CLIENT.json data/calendar/client.json
+```
+
+Unlock JobAgent and open **Settings & integrations → Google Calendar**. Connect, finish the consent flow in the browser and select an owned calendar. Calendar authorization is stored separately from Gmail. It requests read access to the calendar list and event access on owned calendars. The default timezone is Africa/Casablanca and can be changed in Settings. [Google Calendar scopes](https://developers.google.com/workspace/calendar/api/auth)
+
+In **Interviews**, create a local plan manually or use recruiter message evidence. **Extract more from Gmail** uses your existing Gmail read access and reads bounded message content on demand. Review the proposed dates and timezone before saving. **Confirm Calendar event** publishes the exact plan revision and checks conflicts on the selected calendar. Editing a local plan stages the change for a new confirmation. Only events created by JobAgent can be changed or cancelled from the dashboard. Other interview events are read-only agenda entries. JobAgent sends no attendee invitations and keeps preparation notes local.
+
+**Synchronize Calendar** reads the next 90 days, with a bounded scan. Google Calendar supplies the selected calendar’s reminders. A technical test deadline without an end time uses a one-minute marker. Live consent and real event operations await owner configuration. [Google Calendar event management](https://developers.google.com/workspace/calendar/api/guides/create-events)

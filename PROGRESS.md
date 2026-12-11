@@ -1,9 +1,9 @@
 # Project progress
 
-Quality Batch 3 is complete. Phase 7 Gmail integration is implemented and tested with synthetic mailboxes. Phases 1 and 2 provide the local dashboard and verified profile, including reviewable Markdown, PDF and GitHub imports.
+Phase 8 Google Calendar is implemented and verified with mocked Google responses. Phase 7 Gmail integration is implemented and tested with synthetic mailboxes. Phases 1 and 2 provide the local dashboard and verified profile, including reviewable Markdown, PDF and GitHub imports.
 
 - Discovery supports saved French and English searches, keyword/location combinations, bounded public employer feeds, cooldowns, per-source counts and manual URL import. See [README.md](README.md#internship-discovery) for source decisions and operating limits.
-- The workspace schema is at `0011_application_packages`. The private pre-upgrade workspace backup is under `data/backups/`. The migration preserved existing records.
+- The workspace schema is at `0012_calendar`. The private pre-upgrade workspace backup is under `data/backups/`. The migration preserved existing records.
 - Verification covered mocked providers and cooldown recovery, live public employer feeds and a disposable browser workspace. Run `./scripts/check` for the automated suite.
 - Matching provides deterministic evidence coverage, optional shortlisted Ollama highlights, cached results, score sorting and live agent status. A real synthetic inference verified structured output and unloading.
 - CV Studio renders verified English and French PDFs with RenderCV, prepares editable text drafts, and stores protected document versions. Synthetic PDFs passed extraction and one-page layout checks.
@@ -13,4 +13,5 @@ Quality Batch 3 is complete. Phase 7 Gmail integration is implemented and tested
 - Quality Batch 1 updated discovery relevance and freshness, grounded French and English requirements in excerpts, improved project ranking and invalidated earlier analyses. A read-only check of stored posting 7 found JavaScript, HTML and CSS as relevant candidate skills, recognized the 2027 start and ranked ft_transcendence and DOCFLOW first. Database verification confirmed that only derived discovery and matching fields changed.
 - Quality Batch 2 moved five unambiguous programming entries in place and preserved their sources. CV Studio ranks verified contributions, groups skills, supports separately reviewed bilingual descriptions, and renders saved motivation letters as A4 PDFs. Representative PDFs passed text, page-count and visual layout checks. Existing applications and document versions were preserved.
 - Quality Batch 3 added recruiter PDF and private package exports, freshness and readiness indicators, version suggestions, previews, and approval-bound letter PDFs. The migration preserved existing records and document bytes. The stored Devoteam posting was checked read-only against the existing verified profile and version suggestions.
-- Phase 8 is pending. Use [ROADMAP.md](ROADMAP.md) and [AGENTS.md](AGENTS.md) when work resumes.
+- Calendar supports separate scoped OAuth, owned calendar selection, Gmail scheduling evidence, conflict checks, local interview plans, confirmed event operations and a synchronized agenda. Live Calendar authorization remains pending.
+- Phase 9 Telegram integration is next. Use [ROADMAP.md](ROADMAP.md) and [AGENTS.md](AGENTS.md) when work resumes.

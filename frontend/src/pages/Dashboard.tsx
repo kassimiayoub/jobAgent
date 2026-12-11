@@ -1,9 +1,10 @@
+import { calendar, interviewTime, type Interview } from "@/pages/Interviews"
 import { profileRequest } from "@/lib/profile"
 import { application, type ApplicationStats } from "@/lib/applications"
 import { useQuery } from "@tanstack/react-query"
 import { discover, type Stats } from "@/lib/discovery"
 import { Link } from "react-router-dom"
-import { ArrowUpRight, CalendarDays, Compass, Layers3, Sparkles, CircleCheck, Inbox, ListChecks, Percent, Radio } from "lucide-react"
+import { ArrowUpRight, CalendarDays, Compass, Layers3, Sparkles, CircleCheck, Inbox, ListChecks, Percent } from "lucide-react"
 import { Card } from "@/components/ui/card"
 import type { Entry } from "@/lib/workspace"
 
@@ -24,6 +25,7 @@ export function Dashboard({entries, loading, error}: {entries:Entry[], loading:b
   const stats=useQuery({queryKey:["discovery","stats"],queryFn:()=>discover<Stats>("/stats"),retry:false,gcTime:0})
   const tracking=useQuery({queryKey:["applications","stats"],queryFn:()=>application<ApplicationStats>("/stats"),retry:false,gcTime:0})
   const mailbox=useQuery({queryKey:["gmail","stats"],queryFn:async ():Promise<{confirmed:number|null}>=>(await profileRequest("/gmail/stats")).json(),retry:false,gcTime:0})
+  const interviews = useQuery({queryKey:["calendar","upcoming"],queryFn:()=>calendar<Interview[]>("/interviews?upcoming=true"),retry:false,gcTime:0})
   const counts=tracking.data
   const current=stats.isSuccess ? stats.data : undefined
   return <>
@@ -41,6 +43,8 @@ export function Dashboard({entries, loading, error}: {entries:Entry[], loading:b
     </Card></div>
     <div className="columns"><Card className="panel"><header><div><h2>Workspace activity</h2><p>Live service events</p></div><Link to="/activity">View logs ↗</Link></header>
       {error ? <p role="alert">Activity could not be loaded.</p> : loading ? <p>Loading activity…</p> : entries.length ? <EventList entries={entries}/> : <p>No activity recorded.</p>}
-    </Card><Card className="panel"><header><h2>Upcoming interviews</h2><CalendarDays size={19}/></header><div className="quiet"><Radio size={19}/><div><h3>{counts?.interviews ? counts.interviews+" in the interview stage" : counts ? "No interviews scheduled" : "Interview count unavailable"}</h3><p>Calendar integration arrives in Phase 8.</p></div></div></Card></div>
+    </Card><Card className="panel"><header><h2>Upcoming interviews</h2><CalendarDays size={19}/></header>{interviews.data?.length ? <ul className="events">{interviews.data.map((row) => (
+      <li key={row.id}><Link to="/interviews">{[row.company, row.position].filter(Boolean).join(" · ")} · {interviewTime(row)}{row.state === "draft" && " · Local plan"}</Link></li>
+    ))}</ul> : <p>{interviews.isError ? "Interview agenda unavailable" : "No upcoming interviews or test deadlines."}</p>}</Card></div>
   </>
 }
