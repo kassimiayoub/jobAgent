@@ -139,4 +139,20 @@ Review the listed requirements and add any screening questions from the applicat
 
 **Approve package** records the reviewed contents, original link and document versions. Use **Request changes** to reopen the package and clear its current approval. Download the ZIP or copy the individual drafts, then submit using the original application link. Select **Confirm manual submission** only once you have submitted. Use the table or Kanban view to track responses, technical tests, interviews and outcomes. Notes and status history are local. Downloaded ZIPs contain personal information and should be kept private.
 
-Applications use manual handoff. Overview totals count confirmed submissions and recorded responses, including archived applications in the historical totals. The scheduled interview count reflects the current interview stage. Calendar scheduling and email sending are later phases.
+Applications use manual handoff. Overview totals count confirmed submissions and recorded responses, including archived applications in the historical totals. The scheduled interview count reflects the current interview stage. The Inbox supports separately approved Gmail sends. Calendar scheduling is planned for Phase 8.
+
+## Gmail setup and recruiter communication
+
+1. In a Google Cloud project, enable the Gmail API. Configure Google Auth Platform branding, audience and data access. For a personal external app in testing, add your Gmail address as a test user. Create an OAuth client with application type **Desktop app** and download its JSON. [Google desktop OAuth guide](https://developers.google.com/identity/protocols/oauth2/native-app)
+2. From the project root, install the file in the private workspace. Substitute the actual download path and use your configured data directory if different.
+
+   ```sh
+   install -d -m 700 data/gmail
+   install -m 600 ~/Downloads/YOUR-DESKTOP-CLIENT.json data/gmail/client.json
+   ```
+
+3. Start JobAgent, unlock **My profile**, then open **Settings & integrations**. Select **Connect read access**, follow **Continue to Google authorization** and return to JobAgent. The callback uses a temporary loopback port on the same computer. Reading requests `gmail.readonly`. To send, separately select **Authorize sending** and authorize the same account with the additional `gmail.send` scope.
+4. Open **Inbox → Synchronize now**. Continue while more pages remain. The initial scan covers inbox mail from the last 30 days. Later synchronizations use Gmail history. If Google expires a checkpoint, sync again for a fresh scan. Review the proposed classification and application link. Choosing **unrelated** discards the stored message text. Use the linked application to confirm a status change.
+5. Select **Prepare reply** or choose an existing application and **Prepare email**. Review the recipients, subject, body and selected document versions, save the preview, approve the exact email and confirm sending. An initial application email also requires an approved application package. Open the application tracker to confirm submission separately. If delivery is uncertain, inspect Gmail Sent before taking further action.
+
+**Disconnect** removes the locally stored authorization and retains your local recruitment records. You can also revoke JobAgent's grant in your Google Account. JobAgent reads message headers and Gmail's plain-text snippet. Truncated snippets can omit requirements or dates. Ollama suggestions are optional and local. Synchronization is on demand. Real-account consent and delivery require owner verification. [Gmail synchronization](https://developers.google.com/workspace/gmail/api/guides/sync)

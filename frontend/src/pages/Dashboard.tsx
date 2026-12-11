@@ -1,3 +1,4 @@
+import { profileRequest } from "@/lib/profile"
 import { application, type ApplicationStats } from "@/lib/applications"
 import { useQuery } from "@tanstack/react-query"
 import { discover, type Stats } from "@/lib/discovery"
@@ -22,6 +23,7 @@ export function EventList({entries}: {entries: Entry[]}) {
 export function Dashboard({entries, loading, error}: {entries:Entry[], loading:boolean, error:boolean}) {
   const stats=useQuery({queryKey:["discovery","stats"],queryFn:()=>discover<Stats>("/stats"),retry:false,gcTime:0})
   const tracking=useQuery({queryKey:["applications","stats"],queryFn:()=>application<ApplicationStats>("/stats"),retry:false,gcTime:0})
+  const mailbox=useQuery({queryKey:["gmail","stats"],queryFn:async ():Promise<{confirmed:number|null}>=>(await profileRequest("/gmail/stats")).json(),retry:false,gcTime:0})
   const counts=tracking.data
   const current=stats.isSuccess ? stats.data : undefined
   return <>
@@ -35,7 +37,7 @@ export function Dashboard({entries, loading, error}: {entries:Entry[], loading:b
       {current && <small>{current.searches} searches recorded</small>}
     </Card><Card className="panel"><header><div><h2>Application pipeline</h2><p>Application and response metrics</p></div><Layers3 size={19}/></header>
       <ul className="pipeline">{[{name:"Awaiting approval",icon:ListChecks},{name:"Recruiter responses",icon:Inbox},{name:"Response rate",icon:Percent}].map(({name,icon:Icon},i) => <li key={name}><Icon size={17}/>{name}<b>{[counts?.awaiting,counts?.responded,counts?.response_rate == null ? null : counts.response_rate+"%"][i] ?? "—"}</b></li>)}</ul>
-      <Link to="/applications">Open application tracker ↗</Link>
+      <p>Confirmed recruiter emails · {mailbox.data?.confirmed ?? "—"}</p><Link to="/applications">Open application tracker ↗</Link>
     </Card></div>
     <div className="columns"><Card className="panel"><header><div><h2>Workspace activity</h2><p>Live service events</p></div><Link to="/activity">View logs ↗</Link></header>
       {error ? <p role="alert">Activity could not be loaded.</p> : loading ? <p>Loading activity…</p> : entries.length ? <EventList entries={entries}/> : <p>No activity recorded.</p>}

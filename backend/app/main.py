@@ -1,5 +1,8 @@
 import asyncio
 import secrets
+from threading import Lock
+from app.gmail.google import Google
+from app.gmail.api import router as gmail_router
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -46,6 +49,8 @@ def create_app(directory: Path | None = None) -> FastAPI:
     async def lifespan(app: FastAPI):
         app.state.engine = make_engine(directory)
         app.state.profile_key = access_key(Path(app.state.engine.url.database).parent)
+        app.state.gmail = Google(Path(app.state.engine.url.database).parent)
+        app.state.gmail_ops = Lock()
         app.state.document_lock = asyncio.Lock()
         app.state.import_lock = asyncio.Lock()
         app.state.provider = Ollama()
@@ -63,6 +68,7 @@ def create_app(directory: Path | None = None) -> FastAPI:
 
     app = FastAPI(title="JobAgent", version="0.1.0", lifespan=lifespan)
     app.include_router(router)
+    app.include_router(gmail_router)
     app.include_router(discovery_router)
     app.include_router(matching_router)
     app.include_router(document_router)
@@ -103,7 +109,7 @@ def create_app(directory: Path | None = None) -> FastAPI:
             with app.state.engine.connect() as connection:
                 revision = connection.scalar(text("SELECT version_num FROM alembic_version"))
                 connection.execute(select(Activity.id).limit(1))
-                if revision == "0007_applications":
+                if revision == "0008_gmail":
                     return Health(status="ready", database="connected", revision=revision)
         except SQLAlchemyError:
             pass

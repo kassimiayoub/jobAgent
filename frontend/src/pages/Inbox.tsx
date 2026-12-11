@@ -1,0 +1,513 @@
+import { useState } from "react"
+import { Link } from "react-router-dom"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { Card } from "@/components/ui/card"
+import { profileRequest, ProfileError } from "@/lib/profile"
+import { application, type ApplicationRow } from "@/lib/applications"
+
+type Status = {
+  configured: boolean
+  account: string | null
+  sending: boolean
+  pending: boolean
+  error: string | null
+  sync_error: string | null
+  more: boolean
+}
+type Mail = {
+  id: number
+  category: string
+  confirmed: boolean
+  application_id: number | null
+  sender: string
+  subject: string
+  excerpt: string
+  received: number
+  facts: Record<string, string | string[]>
+}
+type Content = {
+  application_id: number | null
+  message_id: number | null
+  recipients: string[]
+  subject: string
+  body: string
+  attachments: number[]
+}
+type Doc = { id: number; kind: string; version: number; language: string }
+type DraftRef = { id: number; revision: number }
+type Saved = DraftRef & { content: Content; state: string; subject: string }
+type Preview = DraftRef & {
+  digest: string
+  preview: {
+    account: string
+    content: Content
+    files: { id: number; filename: string; sha256: string }[]
+  }
+}
+const categories = [
+  "confirmation",
+  "response",
+  "interview",
+  "technical_test",
+  "documents",
+  "rejection",
+  "offer",
+  "uncertain",
+  "unrelated",
+]
+
+async function gmail<T>(path: string, body?: unknown): Promise<T> {
+  return (
+    await profileRequest(
+      "/gmail" + path,
+      body === undefined
+        ? {}
+        : {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+          },
+    )
+  ).json()
+}
+function ErrorLine({ error }: { error: Error }) {
+  return (
+    <p role="alert">
+      {error instanceof ProfileError && error.status === 401 ? (
+        <Link to="/profile">Unlock My profile</Link>
+      ) : (
+        error.message
+      )}
+    </p>
+  )
+}
+function useStatus() {
+  return useQuery({
+    queryKey: ["gmail", "status"],
+    queryFn: () => gmail<Status>("/status"),
+    retry: false,
+    refetchInterval: (q) => (q.state.data?.pending ? 2000 : 15000),
+  })
+}
+export function GmailSettings() {
+  const status = useStatus()
+  const cache = useQueryClient()
+  const action = useMutation({
+    mutationFn: async (path: string) => {
+      const r = await gmail<{ url?: string }>(path, {})
+      if (!r.url) {
+        cache.removeQueries({ queryKey: ["gmail"] })
+      }
+      await cache.invalidateQueries({ queryKey: ["gmail"] })
+      return r.url
+    },
+  })
+  return (
+    <Card className="panel profile">
+      <h2>Gmail connection</h2>
+      {status.error ? (
+        <ErrorLine error={status.error} />
+      ) : !status.data ? (
+        <p>Checking configuration…</p>
+      ) : (
+        <>
+          <p>
+            {status.data.account ?? "Disconnected"} ·{" "}
+            {status.data.sending ? "Sending authorized" : "Read access only when connected"}
+          </p>
+          {!status.data.configured && (
+            <p>
+              Place the Desktop OAuth client JSON in the private workspace file{" "}
+              <code>gmail/client.json</code> with permissions 0600. Setup instructions are in README.md.
+            </p>
+          )}
+          {status.data.pending && action.data && (
+            <p><a href={action.data} target="_blank" rel="noreferrer">Continue to Google authorization ↗</a></p>
+          )}
+          <div className="profile-actions">
+            <button
+              disabled={!status.data.configured || action.isPending}
+              onClick={() => action.mutate("/connect?permission=read")}
+            >
+              Connect read access
+            </button>
+            <button
+              disabled={!status.data.configured || !status.data.account || action.isPending}
+              onClick={() => action.mutate("/connect?permission=send")}
+            >
+              Authorize sending
+            </button>
+            <button
+              disabled={(!status.data.account && !status.data.pending) || action.isPending}
+              onClick={() => {
+                if (window.confirm("Disconnect Gmail on this computer?")) action.mutate("/disconnect")
+              }}
+            >
+              Disconnect
+            </button>
+          </div>
+          {status.data.error && <p role="alert">{status.data.error}</p>}
+        </>
+      )}
+      {action.error && <ErrorLine error={action.error} />}
+    </Card>
+  )
+}
+
+function Apps({ value, change }: { value: number | null; change: (n: number | null) => void }) {
+  const [q, search] = useState("")
+  const apps = useQuery({
+    queryKey: ["applications", "gmail-options", q],
+    queryFn: () => application<{ items: ApplicationRow[] }>("?q=" + encodeURIComponent(q)),
+  })
+  return (
+    <div className="discovery-fields">
+      <label>
+        Find application
+        <input maxLength={120} value={q} onChange={(e) => search(e.target.value)} />
+      </label>
+      <label>
+        Application
+        <select value={value ?? ""} onChange={(e) => change(Number(e.target.value) || null)}>
+          <option value="">Unassigned</option>
+          {value && !apps.data?.items.some((a) => a.id === value) && (
+            <option value={value}>Application #{value}</option>
+          )}
+          {apps.data?.items.map((a) => (
+            <option key={a.id} value={a.id}>
+              {a.company} · {a.title}
+            </option>
+          ))}
+        </select>
+      </label>
+    </div>
+  )
+}
+function Details({ mail, onReply }: { mail: Mail; onReply: (m: Mail, reply?: string) => void }) {
+  const cache = useQueryClient()
+  const [category, choose] = useState(mail.category),
+    [app, associate] = useState(mail.application_id)
+  const review = useMutation({
+    mutationFn: () => gmail("/messages/" + mail.id + "/review", { category, application_id: app }),
+    onSuccess: () => cache.invalidateQueries({ queryKey: ["gmail"] }),
+  })
+  const suggest = useMutation({
+    mutationFn: () =>
+      gmail<{ kind: string; suggestion: string; source: string }>(
+        "/messages/" + mail.id + "/suggest",
+        {},
+      ),
+    onSuccess: (r) => {
+      if (r.kind === "category") choose(r.suggestion)
+      else onReply(mail, r.suggestion)
+    },
+  })
+  return (
+    <Card className="panel">
+      <h2>{mail.subject}</h2>
+      <p>
+        {mail.sender} · {new Date(mail.received).toLocaleString()}
+      </p>
+      <p>{mail.excerpt}</p>
+      {Object.entries(mail.facts)
+        .filter(([k, v]) => k !== "reference" && v.length > 0)
+        .map(([k, v]) => (
+          <p key={k}>
+            <b>{k.replaceAll("_", " ")} </b>
+            {Array.isArray(v) ? v.join(", ") : v}
+          </p>
+        ))}
+      <label>
+        Classification
+        <select value={category} onChange={(e) => choose(e.target.value)}>
+          {categories.map((c) => (
+            <option key={c}>{c}</option>
+          ))}
+        </select>
+      </label>
+      <Apps value={app} change={associate} />
+      <div className="profile-actions">
+        <button onClick={() => review.mutate()} disabled={review.isPending}>
+          Confirm classification and association
+        </button>
+        <button disabled={suggest.isPending} onClick={() => suggest.mutate()}>
+          Suggest with local model
+        </button>
+        <button onClick={() => onReply(mail)}>Prepare reply</button>
+        {mail.application_id && (
+          <Link to={"/applications/" + mail.application_id}>Review application status</Link>
+        )}
+      </div>
+      {suggest.data && (
+        <p>
+          {suggest.data.source} suggestion · {suggest.data.suggestion}
+        </p>
+      )}
+      {review.isSuccess && <p>Review saved</p>}
+      {suggest.error && <ErrorLine error={suggest.error} />}
+      {review.error && <ErrorLine error={review.error} />}
+    </Card>
+  )
+}
+function Composer({
+  initial,
+  saved,
+  docs,
+  sending,
+  close,
+}: {
+  initial: Content
+  saved?: DraftRef
+  docs: Doc[]
+  sending: boolean
+  close: () => void
+}) {
+  const cache = useQueryClient()
+  const [draft, setDraft] = useState(saved)
+  const [content, edit] = useState(initial),
+    [addresses, setAddresses] = useState(initial.recipients.join(", "))
+  const [preview, setPreview] = useState<Preview>(),
+    [approved, approve] = useState(false)
+  const action = useMutation({
+    mutationFn: async (step: string) => {
+      if (step === "preview") {
+        const result = await gmail<Preview>(draft ? `/drafts/${draft.id}/edit?revision=${draft.revision}` : "/drafts", {
+            ...content,
+            recipients: addresses.split(",").map((s) => s.trim()),
+          })
+        setPreview(result)
+        setDraft(result)
+        approve(false)
+      }
+      if (step === "approve" && preview) {
+        await gmail("/drafts/" + preview.id + "/approve", { digest: preview.digest, confirmed: true })
+        approve(true)
+      }
+      if (step === "send" && preview) {
+        await gmail("/drafts/" + preview.id + "/send", { digest: preview.digest, confirmed: true })
+        close()
+      }
+    },
+    onSettled: () => cache.invalidateQueries({ queryKey: ["gmail", "outbox"] }),
+  })
+  return (
+    <Card className="panel">
+      <h2>{preview ? "Review exact email" : "Edit email draft"}</h2>
+      <fieldset disabled={!!preview || action.isPending}>
+        <label>
+          Recipients (comma separated)
+          <input value={addresses} onChange={(e) => setAddresses(e.target.value)} />
+        </label>
+        <label>
+          Subject
+          <input
+            maxLength={300}
+            value={content.subject}
+            onChange={(e) => edit({ ...content, subject: e.target.value })}
+          />
+        </label>
+        <label>
+          Message
+          <textarea
+            rows={9}
+            maxLength={16000}
+            value={content.body}
+            onChange={(e) => edit({ ...content, body: e.target.value })}
+          />
+        </label>
+        {docs.map((d) => (
+          <label key={d.id}>
+            <input
+              type="checkbox"
+              checked={content.attachments.includes(d.id)}
+              onChange={(e) =>
+                edit({
+                  ...content,
+                  attachments: e.target.checked
+                    ? [...content.attachments, d.id]
+                    : content.attachments.filter((id) => id !== d.id),
+                })
+              }
+            />
+            {d.kind} · {d.language} · v{d.version}
+          </label>
+        ))}
+      </fieldset>
+      {preview && (
+        <p>
+          From {preview.preview.account} · To {preview.preview.content.recipients.join(", ")} ·
+          Attachments {preview.preview.files.map((f) => f.filename).join(", ") || "none"}
+        </p>
+      )}
+      <div className="profile-actions">
+        {!preview ? (
+          <button disabled={action.isPending} onClick={() => action.mutate("preview")}>
+            Save draft and preview
+          </button>
+        ) : (
+          <>
+            <button
+              onClick={() => {
+                setPreview(undefined)
+                approve(false)
+              }}
+            >
+              Edit new version
+            </button>
+            {!approved ? (
+              <button disabled={action.isPending} onClick={() => action.mutate("approve")}>
+                Approve exact email
+              </button>
+            ) : (
+              <button
+                disabled={!sending || action.isPending}
+                onClick={() => {
+                  if (window.confirm("Send this approved email through Gmail now?"))
+                    action.mutate("send")
+                }}
+              >
+                Send approved email
+              </button>
+            )}
+          </>
+        )}
+        <button onClick={close}>Close draft</button>
+      </div>
+      {action.error && <ErrorLine error={action.error} />}
+    </Card>
+  )
+}
+function Mailbox({ status }: { status: Status }) {
+  const cache = useQueryClient()
+  const [before, page] = useState<number>(),
+    [selected, select] = useState<number>(),
+    [app, chooseApp] = useState<number | null>(null)
+  const [compose, open] = useState<{ content: Content; docs: Doc[]; saved?: DraftRef; key: number }>()
+  const list = useQuery({
+    queryKey: ["gmail", "messages", status.account, before],
+    queryFn: () => gmail<Mail[]>("/messages" + (before ? "?before=" + before : "")),
+  })
+  const drafts = useQuery({
+    queryKey: ["gmail", "outbox", status.account],
+    queryFn: () => gmail<Saved[]>("/drafts"),
+  })
+  const sync = useMutation({
+    mutationFn: () => gmail<{ added: number; more: boolean }>("/sync", {}),
+    onSettled: () => cache.invalidateQueries({ queryKey: ["gmail"] }),
+  })
+  const start = useMutation({
+    mutationFn: async ({
+      message,
+      reply,
+      saved,
+    }: {
+      message?: Mail
+      reply?: string
+      saved?: Saved
+    }) => {
+      const key = saved?.content.message_id ?? message?.id
+      const application = saved?.content.application_id ?? app
+      const data = await gmail<Content & { documents: Doc[] }>(
+        "/compose" + (key ? "?message_id=" + key : application ? "?application_id=" + application : ""),
+      )
+      const { documents, ...fields } = data
+      open({
+        saved,
+        content: saved?.content ?? { ...fields, body: reply ?? fields.body },
+        docs: documents,
+        key: Date.now(),
+      })
+    },
+  })
+  const mail = list.data?.find((m) => m.id === selected)
+  return (
+    <>
+      <Card className="panel">
+        <h2>Recruiter messages</h2>
+        <button disabled={sync.isPending} onClick={() => sync.mutate()}>
+          {sync.isPending
+            ? "Synchronizing…"
+            : status.more
+              ? "Continue synchronization"
+              : "Synchronize now"}
+        </button>
+        {sync.data && (
+          <p>
+            {sync.data.added} new recruitment messages
+            {sync.data.more ? " · More messages available" : ""}
+          </p>
+        )}
+        {(status.sync_error || sync.error) && (
+          <p role="alert">{sync.error?.message ?? status.sync_error}</p>
+        )}
+        {list.error && <ErrorLine error={list.error} />}
+        {list.data?.length === 0 && <p>No recruitment messages on this page.</p>}
+        {list.data?.map((m) => (
+          <article key={m.id}>
+            <button onClick={() => select(m.id)}>{m.subject || "(No subject)"}</button>
+            <p>
+              {m.sender} · {m.category} · {m.confirmed ? "Confirmed" : "Pending review"}
+            </p>
+          </article>
+        ))}
+        {before && <button onClick={() => page(undefined)}>Latest</button>}
+        {list.data?.length === 30 && (
+          <button onClick={() => page(list.data?.at(-1)?.id)}>Older messages</button>
+        )}
+      </Card>
+      {mail && (
+        <Details
+          key={mail.id}
+          mail={mail}
+          onReply={(message, reply) => start.mutate({ message, reply })}
+        />
+      )}
+      <Card className="panel">
+        <h2>Prepare application email</h2>
+        <Apps value={app} change={chooseApp} />
+        <button disabled={!app || start.isPending} onClick={() => start.mutate({})}>
+          Prepare email
+        </button>
+        {start.error && <ErrorLine error={start.error} />}
+      </Card>
+      {compose && (
+        <Composer
+          key={compose.key}
+          initial={compose.content}
+          saved={compose.saved}
+          docs={compose.docs}
+          sending={status.sending}
+          close={() => open(undefined)}
+        />
+      )}
+      <Card className="panel">
+        <h2>Local outbox</h2>
+        {drafts.data?.length === 0 && <p>No saved emails.</p>}
+        {drafts.data?.map((d) => (
+          <article key={d.id}>
+            <b>{d.subject}</b>
+            <p>
+              {["sending", "uncertain"].includes(d.state)
+                ? "Delivery uncertain · check Gmail Sent"
+                : d.state}
+            </p>
+            {["draft", "approved"].includes(d.state) && (
+              <button onClick={() => start.mutate({ saved: d })}>
+                Edit and review new version
+              </button>
+            )}
+          </article>
+        ))}
+      </Card>
+    </>
+  )
+}
+export function Inbox() {
+  const status = useStatus()
+  return (
+    <div className="profile discovery">
+      <GmailSettings />
+      {status.data?.account && <Mailbox key={status.data.account} status={status.data} />}
+    </div>
+  )
+}

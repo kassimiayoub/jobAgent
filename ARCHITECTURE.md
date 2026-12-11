@@ -52,3 +52,11 @@ A single bounded worker runs RenderCV 2.8 and the bundled Typst compiler. The wo
 ## Application tracking
 
 The tracker uses the protected profile API and one application row per discovery job. A revision check and SQLite immediate transaction serialize package edits and status transitions. An approval records the manual application action, the package contents and cryptographic hashes of the exact document versions. Requesting changes invalidates the current approval and preserves the approval event. Manual submission confirmation compares the package against that approval. Referenced versions are protected from deletion while attached.
+
+## Gmail
+
+The protected profile API serves the Inbox and outbox. The desktop OAuth adapter uses Google's authentication libraries, a short-lived IPv4 loopback callback, state verification and S256 PKCE. Authorization codes terminate at the callback. Tokens and the desktop client file stay under the private workspace directory. A mutex serializes token access and atomic replacement. The Gmail REST adapter accepts service-defined paths at a fixed HTTPS origin.
+
+Each mailbox has its own transactionally advanced history checkpoint. Sync requests process up to ten message details sequentially, retain bounded recruitment snippets and deduplicate by account and Gmail message ID. English and French rules propose classifications. Company, sender domain and role evidence suggest an application only when the candidate is unique. The local model may select from predefined suggestions on request. Classification review and application status transitions are separate user actions.
+
+A local outbox row binds its account, recipients, subject, body, reply context and versioned attachment hashes. Editing invalidates approval. The send endpoint checks approval, reconstructs the message from protected files, and commits a sending marker before contacting Gmail. An equivalent attempted send blocks replay across restarts. Failures after dispatch leave the outcome uncertain. The API preserves the existing application submission confirmation workflow.
