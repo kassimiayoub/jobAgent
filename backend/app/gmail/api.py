@@ -19,6 +19,7 @@ from app.applications.workflow import write
 from app.discovery.models import Job
 from app.documents.api import read_document, filename, metadata
 from app.documents.models import Document
+from app.documents.content import email_parts
 from app.gmail.classify import CATEGORIES, inspect_message
 from app.gmail.models import Mailbox, Message, Outgoing
 
@@ -421,16 +422,16 @@ def compose(
             else []
         )
         default = "Thank you for your message. I will review the details and follow up."
+        subject, message = email_parts(
+            app.contents["message"] if app else "",
+            ("Candidature — " if app and app.contents["language"] == "fr" else "Application — ") + job.title if job else "",
+        )
         return dict(
             application_id=application_id,
             message_id=message_id,
             recipients=[parseaddr(m.sender)[1]] if m else [],
-            subject=reply_subject(m.subject)
-            if m
-            else "Application — " + job.title[:260]
-            if job
-            else "",
-            body=default if m else app.contents["message"] if app else "",
+            subject=reply_subject(m.subject) if m else subject[:300],
+            body=default if m else message,
             attachments=[
                 d.id
                 for d in docs

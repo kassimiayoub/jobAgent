@@ -92,6 +92,15 @@ def test_prepare_approve_and_track(directory):
         assert change("approved").status_code == 422
         assert change("approved", confirmed=True).is_success
         assert change("approved", confirmed=True).status_code == 409
+        approved = detail()
+        next_draft = c.post(DOCS + "/draft", json={"job_id": role, "kind": "letter"}).json()
+        newer = c.post(DOCS, json={
+            "job_id": role, "kind": "letter", "revision": next_draft["revision"],
+            "entries": next_draft["selected"], "draft": "Revised synthetic letter",
+        }).raise_for_status().json()
+        assert newer["id"] != approved["letter_id"]
+        assert detail()["approval"] == approved["approval"]
+        assert detail()["letter_id"] == approved["letter_id"]
         assert c.post(f"{DOCS}/{letter}/delete", json={}).status_code == 409
         assert (
             c.get(

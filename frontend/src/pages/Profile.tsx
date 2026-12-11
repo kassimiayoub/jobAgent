@@ -71,6 +71,7 @@ export function Profile() {
         return <section className="profile-section" key={s.key}><header><h3>{s.label}</h3>{(s.multiple || !records.length) && <button disabled={busy} aria-label={"Add "+s.label} onClick={()=>{setError("");setEditor({mode:"add",initial:{section:s.key,value:"",fields:{}},revision})}}><Plus size={14}/> Add</button>}</header>
           {records.length===0 && <p>No verified entry</p>}{records.map(i=><article key={i.id}><b>{i.value}</b>
             {Object.entries(i.fields).map(([k,v])=><details key={k} open={k!=="readme"}><summary>{s.fields[k]}</summary><p>{v}</p></details>)}
+            {data.language_review?.includes(i.id) && <p>Review whether this belongs under Spoken language or Programming language.</p>}
             <small>Source · {i.source}</small><div className="profile-actions"><button disabled={busy} onClick={()=>open(i,"edit")}>Edit</button>
             <button disabled={busy} onClick={()=>{if(window.confirm("Delete this verified entry?")) remove("/entries/"+i.id,"Entry deleted")}}>Delete</button></div></article>)}</section>
       })}</Card> : <>

@@ -3,7 +3,7 @@ export type Fact = {section:string; value:string; fields:Record<string,string>}
 export type ProfileItem = Fact & {id:number; source:string; status?:"ready"|"duplicate"|"conflict"|"needs_review"; matches?:number[]}
 export type ProfileData = {
   revision:number; entries:ProfileItem[]; proposals:ProfileItem[]; completeness:number
-  missing:string[]; pdfs:{id:number; label:string}[]
+  missing:string[]; language_review?:number[]; pdfs:{id:number; label:string}[]
 }
 export class ProfileError extends Error {
   constructor(message:string, readonly status:number) { super(message) }

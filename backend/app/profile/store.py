@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.database import Activity
 from app.profile.models import CV, Item, Master
+from app.profile.languages import needs_language_review, programming_name
 from app.profile.review import fingerprint, identities, review_queue
 from app.profile.schema import Approve, Attachment, CATALOG, CORE, Record, Save, Snapshot
 
@@ -40,6 +41,7 @@ def snapshot(engine) -> Snapshot:
         if not present.intersection({"skill","programming","framework"}):
             missing.append("Technical skill, framework or programming language")
         return Snapshot(revision=db.get_one(Master, 1).revision, entries=entries,
+                        language_review=[r.id for r in entries if r.section == "language" and needs_language_review(r.value)],
                         proposals=review_queue(db),
                         pdfs=[Attachment.model_validate(p, from_attributes=True) for p in db.scalars(select(CV))],
                         completeness=round(100 * (1-len(missing)/(len(CORE)+1))), missing=missing)
@@ -54,6 +56,8 @@ def item(db: Session, key: int, verified: bool):
 
 def save(db: Session, data: Save):
     fact = data.fact
+    if fact.section == "language" and programming_name(fact.value) and not fact.fields:
+        fact = fact.model_copy(update={"section": "programming"})
     proposal = item(db, data.proposal_id, False) if data.proposal_id else None
     target = item(db, data.entry_id, True) if data.entry_id else None
     if proposal and not target:
@@ -61,7 +65,8 @@ def save(db: Session, data: Save):
         existing = db.scalars(select(Item).where(Item.verified.is_(True), Item.section == fact.section))
         if any(keys.intersection(identities(row.section, row.value, row.fields)) for row in existing):
             raise HTTPException(409, "Review the matching verified entry before replacing it")
-    if target and target.section != fact.section:
+    if (target and target.section != fact.section
+            and {target.section, fact.section} != {"language", "programming"}):
         raise HTTPException(422, "Edit within the existing section")
     if not CATALOG[fact.section]["multiple"]:
         current = db.scalar(select(Item).where(Item.verified.is_(True), Item.section == fact.section))

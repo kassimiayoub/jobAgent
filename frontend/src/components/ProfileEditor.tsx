@@ -9,6 +9,7 @@ export function ProfileEditor({editor,sections,entries,onClose,onSave,busy,error
   const [fact,setFact] = useState(editor.initial)
   const dialog = useRef<HTMLDialogElement>(null)
   useEffect(() => {dialog.current?.showModal()},[])
+  const languageEdit = editor.mode === "edit" && ["language", "programming"].includes(editor.initial.section)
   const spec = sections.find(s => s.key === fact.section)
   const matches = entries.filter(i => i.section === fact.section && (
     !spec?.multiple || (editor.mode === "review" && (editor.matches?.includes(i.id) || i.value.trim().toLowerCase() === fact.value.trim().toLowerCase()))
@@ -37,9 +38,9 @@ export function ProfileEditor({editor,sections,entries,onClose,onSave,busy,error
       <h2 id="editor-title">{editor.mode === "review" ? "Review imported information" : editor.mode === "edit" ? "Edit verified entry" : "Add verified entry"}</h2>
       {editor.initial.section==="unassigned" && editor.mode==="review" && <button type="button" disabled={busy || suggesting} onClick={()=>void suggest()}>{suggesting?"Checking local model…":"Suggest field with Ollama"}</button>}
       {hint && <p role="status">{hint}</p>}
-      <label>Profile field<select value={fact.section} disabled={editor.mode==="edit" || suggesting} required onChange={e=>setFact({...fact,section:e.target.value,fields:{}})}>
+      <label>Profile field<select value={fact.section} disabled={(editor.mode==="edit" && !languageEdit) || suggesting} required onChange={e=>setFact({...fact,section:e.target.value,fields:e.target.value==="programming" && fact.fields.level ? {details:fact.fields.level} : {}})}>
         {!spec && <option value="unassigned">Choose a field</option>}
-        {sections.map(s=><option key={s.key} value={s.key}>{s.label}</option>)}</select></label>
+        {sections.filter(s=>!languageEdit || ["language", "programming"].includes(s.key)).map(s=><option key={s.key} value={s.key}>{s.label}</option>)}</select></label>
       <label>{spec?.label ?? "Extracted text"}<textarea required maxLength={6000} value={fact.value} onChange={e=>setFact({...fact,value:e.target.value})}/></label>
       {Object.entries(spec?.fields ?? {}).map(([key,label])=><label key={key}>{label}<textarea maxLength={6000} required={key==="answer"} value={fact.fields[key] ?? ""} onChange={e=>setFact({...fact,fields:{...fact.fields,[key]:e.target.value}})}/></label>)}
       {editor.mode==="review" && matches.length>1 && <label>Verified entry to replace<select required value={choice ?? ""} onChange={e=>setChoice(Number(e.target.value))}><option value="">Select an entry</option>{matches.map(i=><option key={i.id} value={i.id}>{i.value} (#{i.id})</option>)}</select></label>}

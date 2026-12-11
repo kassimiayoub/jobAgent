@@ -5,6 +5,7 @@ import os
 import stat
 from pathlib import Path
 from uuid import UUID, uuid4
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from sqlalchemy import func, or_, select, text
@@ -18,11 +19,13 @@ from app.documents.content import (
     SECTIONS,
     cv_data,
     draft,
-    recommended,
+    selection,
+    localization_review,
 )
 from app.documents.models import Document
 from app.documents.render import render_pdf
 from app.profile.store import verified_entries
+from app.profile.languages import needs_language_review
 
 router = APIRouter(prefix="/api/profile/documents", tags=["Documents"])
 
@@ -37,7 +40,7 @@ def inputs(db, options):
     context = [job.title, job.company, job.description, job.analysis] if job else None
     checksum = hashlib.sha256(
         json.dumps(
-            [context, [r.model_dump() for r in records]], sort_keys=True
+            ["document-v2", context, [r.model_dump() for r in records]], sort_keys=True
         ).encode()
     ).hexdigest()
     return job, [r for r in records if r.section in SECTIONS], checksum
@@ -72,12 +75,16 @@ def filename(row):
 def prepare(options: Options, request: Request):
     with Session(request.app.state.engine) as db:
         job, records, revision = inputs(db, options)
-        selected = recommended(records, job, job.analysis if job else None)
+        reasons = selection(records, job, job.analysis if job else None)
+        selected = list(reasons)
         indexed = {r.id: r for r in records}
         return dict(
             revision=revision,
             entries=records,
             selected=selected,
+            reasons=reasons,
+            localization_review=localization_review(records, options.language),
+            language_review=[r.id for r in records if r.section == "language" and needs_language_review(r.value)],
             draft=draft(options, [indexed[i] for i in selected], job)
             if options.kind != "cv"
             else None,
@@ -106,7 +113,7 @@ async def generate(options: Generation, request: Request):
             if options.kind == "cv":
                 if not any(r.section == "name" for r in chosen):
                     raise HTTPException(422, "Select a verified name for the CV")
-                payload = cv_data(options, chosen)
+                payload = cv_data(options, chosen, job)
                 if not payload["cv"]["sections"]:
                     raise HTTPException(422, "Select at least one CV section")
             else:
@@ -200,17 +207,28 @@ def read_document(row, request):
 
 
 @router.get("/{key}/file")
-def file(key: int, request: Request, download: bool = False):
-    with Session(request.app.state.engine) as db:
+async def file(key: int, request: Request, download: bool = False, format: Literal["pdf", "text"] | None = None):
+    state = request.app.state
+    with Session(state.engine) as db:
         row = get_document(db, key)
-        return Response(
-            read_document(row, request),
-            media_type="application/pdf" if row.kind == "cv" else "text/plain",
-            headers={
-                "X-Content-Type-Options": "nosniff",
-                "Content-Disposition": f'{"attachment" if download else "inline"}; filename="{filename(row)}"',
-            },
-        )
+        data, name, kind = read_document(row, request), filename(row), row.kind
+    if format == "pdf" and kind == "letter":
+        if state.document_lock.locked():
+            raise HTTPException(409, "Document generation is busy")
+        async with state.document_lock:
+            try:
+                data = await render_pdf({"letter": data.decode()}, root(request))
+            except (ValueError, TimeoutError, OSError):
+                raise HTTPException(422, "Could not render the letter PDF") from None
+        name = name.removesuffix(".txt") + ".pdf"
+    return Response(
+        data,
+        media_type="application/pdf" if name.endswith(".pdf") else "text/plain",
+        headers={
+            "X-Content-Type-Options": "nosniff",
+            "Content-Disposition": f'{"attachment" if download else "inline"}; filename="{name}"',
+        },
+    )
 
 
 @router.post("/{key}/delete", status_code=204)

@@ -7,6 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.profile.models import Item
+from app.profile.languages import needs_language_review
 from app.profile.schema import CATALOG, Fact, Proposal
 
 
@@ -49,6 +50,9 @@ def review_queue(db: Session) -> list[Proposal]:
         try:
             Fact(section=item.section, value=item.value, fields=item.fields)
         except ValidationError:
+            results.append(proposal)
+            continue
+        if item.section == "language" and needs_language_review(item.value):
             results.append(proposal)
             continue
         content = fingerprint(item.section, item.value, item.fields)

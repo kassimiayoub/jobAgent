@@ -106,6 +106,8 @@ def test_english_master_and_personalized_drafts(client):
     for kind, language, expected in [
         ("email", "en", "Subject: Application"),
         ("letter", "fr", "Objet : Candidature"),
+        ("letter", "en", "Subject: Application"),
+        ("email", "fr", "Objet : Candidature"),
     ]:
         options = {"kind": kind, "language": language}
         prepared = client.post(BASE + "/draft", json=options).json()
@@ -124,3 +126,85 @@ def test_english_master_and_personalized_drafts(client):
         assert response.text == edited and response.headers["content-type"].startswith(
             "text/plain"
         )
+
+
+def test_bilingual_documents_from_verified_contributions(client, tmp_path):
+    import re
+
+    tail = "This final sentence remains visible in the rendered document."
+    long_summary = ("I document verified design decisions and explain the tradeoffs behind implementation. " * 46) + tail
+    for section, value, fields in [
+        ("name", "Camille Exemple", {}),
+        ("email", "camille@example.org", {}),
+        ("summary", long_summary, {"wording_fr": "Je documente les décisions de conception."}),
+        ("education", "Computer Science", {"institution": "Institut Exemple", "dates": "2024–2027", "wording_fr": "Étude des systèmes distribués."}),
+        ("experience", "Software development intern", {"employer": "Example Lab", "dates": "2025", "wording_fr": "J’ai développé une API de suivi.", "responsibilities": "Developed a web API using JavaScript."}),
+        ("language", "C++", {}),
+        ("language", "JavaScript", {}),
+        ("skill", "javascript", {}),
+        ("language", "R", {}),
+        ("language", "French", {"level": "Fluent"}),
+        ("project", "IRC example", {"responsibilities": "Wrote a networking service in C++."}),
+        ("project", "Web platform", {"responsibilities": "Developed a web frontend using JavaScript.", "wording_fr": "J’ai développé une interface web."}),
+        ("project", "Workflow portal", {"features": "Implemented a web dashboard for AI automation.", "wording_fr": "J’ai automatisé le suivi des documents.", "technologies": "React"}),
+    ]:
+        assert save(client, section, value, fields=fields).is_success
+    profile = client.get("/api/profile").json()
+    assert {row["value"] for row in profile["entries"] if row["section"] == "programming"} == {"C++", "JavaScript"}
+    assert len(profile["language_review"]) == 1
+    job = client.post("/api/profile/discovery/jobs/manual", json={
+        "url": "https://example.org/quality", "title": "Stage Développeur Web",
+        "company": "Example Employer", "location": "Toulouse, France",
+        "description": "Vos missions : Développer des fonctionnalités web en JavaScript. Tester les changements. Votre profil : JavaScript requis. Vous aimez l’IA et l’automatisation.",
+    }).json()["id"]
+
+    def save_document(options, extra=None):
+        prepared = client.post(BASE + "/draft", json=options).json()
+        response = client.post(BASE, json=options | {"revision": prepared["revision"], "entries": prepared["selected"]} | (extra or {}))
+        return prepared, response.raise_for_status().json()
+
+    def extract(doc, query=""):
+        pdf = client.get(f"{BASE}/{doc['id']}/file" + query).raise_for_status()
+        assert pdf.headers["content-type"] == "application/pdf"
+        path = tmp_path / f"quality-{doc['id']}.pdf"
+        path.write_bytes(pdf.content)
+        text = subprocess.check_output(["pdftotext", "-layout", str(path), "-"], text=True)
+        info = subprocess.check_output(["pdfinfo", str(path)], text=True)
+        return path, text, info
+
+    prepared, french = save_document({"job_id": job, "language": "fr"})
+    rows = {row["id"]: row["value"] for row in prepared["entries"]}
+    assert {"Workflow portal", "Web platform"} <= {rows[i] for i in prepared["selected"]}
+    assert "IRC example" not in {rows[i] for i in prepared["selected"]}
+    assert all(str(key) in prepared["reasons"] for key in prepared["selected"])
+    path, text, info = extract(french)
+    assert "A4" in info and re.search(r"Pages:\s+1\b", info)
+    for item in ("Profil", "Langues parlées", "Français · Courant", "Étude des systèmes distribués.",
+                 "Example Lab", "Institut Exemple", "Camille Exemple", "Langages de programmation"):
+        assert item in text
+    spoken = text.split("Langues parlées", 1)[1]
+    assert "JavaScript" not in spoken and "C++" not in spoken
+    assert text.split("Langages de programmation", 1)[1].count("JavaScript") == 1
+
+    _, english = save_document({"language": "en"})
+    _, english_text, english_info = extract(english)
+    assert tail in " ".join(english_text.split()) and "Spoken Languages" in english_text
+    assert re.search(r"Pages:\s+[2-9]", english_info)
+
+    letter_draft, letter = save_document({"job_id": job, "language": "fr", "kind": "letter"})
+    letter_path, letter_text, letter_info = extract(letter, "?format=pdf")
+    assert "Example Employer" in letter_text and "développement de nouvelles fonctionnalités" in letter_text
+    assert re.search(r"Pages:\s+1\b", letter_info)
+    assert client.get(f"{BASE}/{letter['id']}/file").text == letter_draft["draft"]
+    for candidate in (path, letter_path):
+        target = tmp_path / candidate.stem
+        subprocess.run(["pdftoppm", "-r", "100", "-f", "1", "-singlefile", str(candidate), str(target)], check=True)
+        magic, width, height, maximum, pixels = target.with_suffix(".ppm").read_bytes().split(maxsplit=4)
+        assert magic == b"P6" and maximum == b"255" and int(width) < int(height)
+        rgb = iter(pixels)
+        assert any(b > r + 30 and b > g + 15 for r, g, b in zip(rgb, rgb, rgb))
+
+    email, _ = save_document({"job_id": job, "language": "en", "kind": "email"})
+    assert "Subject: Application — Stage Développeur Web" in email["draft"]
+    assert "Dear hiring team," in email["draft"] and "JavaScript" in email["draft"]
+    assert len(email["draft"]) < len(letter_draft["draft"])

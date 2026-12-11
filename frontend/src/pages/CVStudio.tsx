@@ -6,7 +6,10 @@ import { discover, type Listing } from "@/lib/discovery"
 import { downloadProfileFile, profileRequest, ProfileError, type ProfileItem } from "@/lib/profile"
 
 type Options = { job_id: number | null; language: string; template: string; kind: string }
-type Draft = { revision: string; entries: ProfileItem[]; selected: number[]; draft: string | null }
+type Draft = {
+  revision: string; entries: ProfileItem[]; selected: number[]; draft: string | null
+  reasons?: Record<number, string>; localization_review?: number[]; language_review?: number[]
+}
 type Document = {
   id: number
   version: number
@@ -37,15 +40,15 @@ function ErrorMessage({ error }: { error: Error }) {
   )
 }
 
-function Preview({ doc }: { doc: Document }) {
+function Preview({ doc, pdf = doc.kind === "cv" }: { doc: Document; pdf?: boolean }) {
   const [preview, show] = useState("")
   const [error, fail] = useState<Error>()
   useEffect(() => {
     let active = true
     let url = ""
-    profileRequest("/documents/" + doc.id + "/file")
+    profileRequest("/documents/" + doc.id + "/file" + (pdf && doc.kind === "letter" ? "?format=pdf" : ""))
       .then(async (response) => {
-        if (doc.kind !== "cv") {
+        if (!pdf) {
           const value = await response.text()
           if (active) show(value)
         } else {
@@ -63,7 +66,7 @@ function Preview({ doc }: { doc: Document }) {
       active = false
       if (url) URL.revokeObjectURL(url)
     }
-  }, [doc.id, doc.kind])
+  }, [doc.id, doc.kind, pdf])
   return (
     <div>
       <h3>
@@ -73,7 +76,7 @@ function Preview({ doc }: { doc: Document }) {
         <ErrorMessage error={error} />
       ) : !preview ? (
         <p>Loading preview…</p>
-      ) : doc.kind === "cv" ? (
+      ) : pdf ? (
         <iframe
           title={"PDF preview " + doc.id}
           src={preview}
@@ -100,6 +103,7 @@ export function CVStudio() {
   const [selected, select] = useState<number[]>([])
   const [draft, edit] = useState("")
   const [preview, show] = useState<Document>()
+  const [letterPdf, showLetterPdf] = useState(false)
   const [compare, showCompare] = useState<Document>()
   const [downloadError, setDownloadError] = useState<Error>()
   const cache = useQueryClient()
@@ -132,6 +136,7 @@ export function CVStudio() {
         })
       ).json(),
     onSuccess: (doc) => {
+      showLetterPdf(false)
       show(doc)
       setBefore(undefined)
       void cache.invalidateQueries({ queryKey: ["documents"] })
@@ -227,6 +232,9 @@ export function CVStudio() {
                   Choose verified entries and order them within each section. Edit fact wording in{" "}
                   <Link to="/profile">My profile</Link>.
                 </p>
+                {!!prepared.data.language_review?.length && (
+                  <p role="status">Review ambiguous spoken-language entries in <Link to="/profile">My profile</Link>. They are excluded from the spoken-language section.</p>
+                )}
                 <fieldset disabled={save.isPending}>
                   {[
                     ...selected,
@@ -247,6 +255,10 @@ export function CVStudio() {
                             }
                           />
                           {row.section} · {row.value}
+                          {index >= 0 && prepared.data?.reasons?.[id] && <small>{prepared.data.reasons[id]}</small>}
+                          {index >= 0 && prepared.data?.localization_review?.includes(id) && (
+                            <small>Review language · Original wording will be used until a reviewed translation is saved in My profile.</small>
+                          )}
                         </label>
                         {index >= 0 && (
                           <>
@@ -313,6 +325,7 @@ export function CVStudio() {
             <div className="profile-actions">
               <button
                 onClick={() => {
+                  showLetterPdf(false)
                   show(doc)
                   showCompare(undefined)
                 }}
@@ -338,6 +351,16 @@ export function CVStudio() {
               >
                 Download
               </button>
+              {doc.kind === "letter" && <>
+                <button onClick={() => {showLetterPdf(true); show(doc); showCompare(undefined)}}>Preview letter PDF</button>
+                <button onClick={() => {
+                  setDownloadError(undefined)
+                  void downloadProfileFile(
+                    "/documents/" + doc.id + "/file?format=pdf&download=true",
+                    "letter-" + doc.language + "-v" + doc.version + ".pdf",
+                  ).catch(setDownloadError)
+                }}>Download letter PDF</button>
+              </>}
               <button
                 disabled={remove.isPending}
                 onClick={() => {
@@ -361,7 +384,7 @@ export function CVStudio() {
       {preview && (
         <Card className="panel">
           <div className="discovery-fields">
-            <Preview key={preview.id} doc={preview} />
+            <Preview key={preview.id + ":" + letterPdf} doc={preview} pdf={preview.kind === "cv" || letterPdf} />
             {compare && <Preview key={compare.id} doc={compare} />}
           </div>
         </Card>

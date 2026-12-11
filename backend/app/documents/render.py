@@ -41,14 +41,49 @@ def worker():
     from rendercv.cli.app import app
 
     payload = json.loads(Path("input.json").read_text())
+    if "letter" in payload:
+        text = payload["letter"]
+        lines = text.splitlines()
+        source = [
+            '#set page(paper: "a4", margin: (x: 24mm, y: 23mm))',
+            '#set text(font: "Libertinus Serif", size: 11pt)',
+            '#set par(leading: 0.65em)',
+        ]
+        for index, line in enumerate(lines):
+            if not line.strip():
+                source.append("")
+                continue
+            literal = json.dumps("".join(c for c in line if c.isprintable()), ensure_ascii=False)
+            source.append(f'#text(fill: rgb("#0755A4"), weight: "bold", {literal})'
+                          if index == 0 and line.startswith(("Subject:", "Objet :"))
+                          else f"#text({literal}) #linebreak()")
+        Path("result.typ").write_text("\n".join(source))
+        compiler.Compiler(
+            root=Path.cwd(), font_paths=rendercv_fonts.paths_to_font_folders
+        ).compile(input=Path("result.typ").resolve(), format="pdf", output="result.pdf")
+        return
+
     values = {}
+
+    def literal(value):
+        return json.dumps("".join(c for c in value if c.isprintable()), ensure_ascii=False)
 
     def placeholder(value):
         key = f"JOBAGENTLITERAL{len(values)}END"
-        # Typst string arguments confine verified text to printable content.
-        clean = "".join(c for c in value if c.isprintable())
-        values[key] = json.dumps(clean, ensure_ascii=False)
+        values[key] = (literal(value), None) if isinstance(value, str) else (None, structured(value))
         return key
+
+    def structured(value):
+        title = f"#strong(text({literal(value['title'])}))"
+        if value.get("inline"):
+            return title + f" #text({literal(': ' + value['inline'])})"
+        parts = [title]
+        if value.get("subtitle"):
+            parts.append(f"#text({literal(value['subtitle'])})")
+        parts.extend(f"#text({literal('• ' + text)})" for text in value["bullets"])
+        if value.get("stack"):
+            parts.append(f"#text({literal(value['stack'])})")
+        return " #linebreak() ".join(parts)
 
     cv = payload["cv"]
     cv["name"] = placeholder(cv["name"])
@@ -76,9 +111,9 @@ def worker():
 
     def substitute(line):
         if line.lstrip().startswith(('name: "', 'title: "')):
-            return re.sub(r"JOBAGENTLITERAL\d+END", lambda m: values[m[0]][1:-1], line)
+            return re.sub(r"JOBAGENTLITERAL\d+END", lambda m: values[m[0]][0][1:-1], line)
         return re.sub(
-            r"JOBAGENTLITERAL\d+END", lambda m: "#text(" + values[m[0]] + ")", line
+            r"JOBAGENTLITERAL\d+END", lambda m: values[m[0]][1] or "#text(" + values[m[0]][0] + ")", line
         )
 
     markup = "".join(

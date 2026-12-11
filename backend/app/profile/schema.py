@@ -4,6 +4,8 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 import re
 
+LOCALIZATION = {"wording_en": "Reviewed English wording", "wording_fr": "Reviewed French wording"}
+
 # Key, display label, group, repeatable, additional editable fields.
 SECTIONS = [
     ("name", "Full name", "Identity", False, {}),
@@ -11,15 +13,15 @@ SECTIONS = [
     ("phone", "Phone number", "Identity", False, {}),
     ("location", "Current location", "Identity", False, {}),
     ("website", "Professional link", "Identity", True, {}),
-    ("summary", "Professional summary", "Identity", False, {}),
-    ("education", "Education", "Background", True, {"institution":"Institution","dates":"Dates","details":"Details"}),
-    ("experience", "Professional experience", "Background", True, {"employer":"Employer","dates":"Dates","details":"Responsibilities and achievements","responsibilities":"Responsibilities","technologies":"Technologies"}),
+    ("summary", "Professional summary", "Identity", False, LOCALIZATION),
+    ("education", "Education", "Background", True, {"institution":"Institution","dates":"Dates","details":"Details", **LOCALIZATION}),
+    ("experience", "Professional experience", "Background", True, {"employer":"Employer","dates":"Dates","details":"Responsibilities and achievements","responsibilities":"Responsibilities","technologies":"Technologies", **LOCALIZATION}),
     ("certification", "Certification", "Background", True, {"issuer":"Issuer","date":"Date","details":"Details"}),
     ("skill", "Technical skill", "Skills & languages", True, {"details":"Context"}),
     ("framework", "Framework", "Skills & languages", True, {"details":"Context"}),
     ("programming", "Programming language", "Skills & languages", True, {"details":"Context"}),
     ("language", "Spoken language", "Skills & languages", True, {"level":"Proficiency"}),
-    ("project", "Project", "Projects", True, {"kind":"Academic or personal","url":"Project URL","details":"Description and personal contribution","responsibilities":"Responsibilities","features":"Implemented features","technologies":"Technologies"}),
+    ("project", "Project", "Projects", True, {"kind":"Academic or personal","url":"Project URL","details":"Description and personal contribution","responsibilities":"Responsibilities","features":"Implemented features","technologies":"Technologies", **LOCALIZATION}),
     ("repository", "GitHub repository", "Projects", True, {"url":"Repository URL","description":"Description","languages":"Repository languages","technologies":"Repository technologies","readme":"README excerpt"}),
     ("preference", "Internship preference", "Internship", True, {}),
     ("destination", "Preferred location", "Internship", True, {}),
@@ -99,3 +101,4 @@ class Snapshot(Input):
     pdfs: list[Attachment]
     completeness: int
     missing: list[str]
+    language_review: list[int] = Field(default_factory=list)

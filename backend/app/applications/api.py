@@ -72,8 +72,8 @@ def answer_memory(db):
 def seed(db, app, job, request):
     options = Options(job_id=job.id)
     _, rows, _ = document_api.inputs(db, options)
-    selected = set(recommended(rows, job, job.analysis))
-    relevant = [r for r in rows if r.id in selected]
+    indexed = {r.id: r for r in rows}
+    relevant = [indexed[key] for key in recommended(rows, job, job.analysis)]
     documents_by_kind = {}
     available = documents(db, job.id)
     for doc in available:
@@ -96,7 +96,8 @@ def seed(db, app, job, request):
                 document_api.read_document(doc, request).decode()
                 if doc
                 else draft(
-                    Options(job_id=job.id, language=language, kind=kind), relevant, job
+                    Options(job_id=job.id, language=language, kind=kind), relevant, job,
+                    attachments=kind == "email" and bool(app.cv_id or app.letter_id),
                 )
             )
     verified = {fold(a.question).rstrip("?"): a.answer for a in answer_memory(db)}
