@@ -12,25 +12,17 @@ from app.matching.provider import Provider
 router = APIRouter(prefix="/api/profile/discovery", tags=["Matching"])
 
 
-def inputs(db, key, provider: Provider):
-    job = db.get(Job, key)
-    if not job:
-        raise HTTPException(404, "Opportunity not found")
-    records = verified_entries(
+def matching_records(db):
+    return verified_entries(
         db,
         {
-            "skill",
-            "framework",
-            "programming",
-            "education",
-            "experience",
-            "project",
-            "language",
-            "availability",
-            "duration",
-            "destination",
+            "skill", "framework", "programming", "education", "experience",
+            "project", "language", "availability", "duration", "destination",
         },
     )
+
+
+def match_signature(job, provider, records):
     facts = [(r.section, r.value, r.fields) for r in records]
     data = [
         VERSION,
@@ -43,8 +35,15 @@ def inputs(db, key, provider: Provider):
         job.state,
         facts,
     ]
-    signature = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
-    return job, records, signature
+    return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
+
+
+def inputs(db, key, provider: Provider):
+    job = db.get(Job, key)
+    if not job:
+        raise HTTPException(404, "Opportunity not found")
+    records = matching_records(db)
+    return job, records, match_signature(job, provider, records)
 
 
 @router.get("/agent")

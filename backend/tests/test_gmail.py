@@ -104,7 +104,7 @@ def test_mail_workflow(client, directory, monkeypatch):
     assert c.post(path+"/edit?revision=1",json=fields).status_code == 409
     assert c.post(path+"/send",json=approval).status_code == 409
     approval["digest"] = updated["digest"]
-    document = next((directory / "documents").iterdir())
+    document = next((directory / "documents").glob("*.pdf"))
     original = document.read_bytes()
     document.write_bytes(original + b"changed")
     assert c.post(path+"/approve",json=approval).status_code == 409
@@ -114,7 +114,11 @@ def test_mail_workflow(client, directory, monkeypatch):
     assert c.post(path+"/send",json=approval).status_code == 409
     msg = message_from_bytes(base64.urlsafe_b64decode(attempts[0]["raw"]))
     assert msg["To"] == "hr@example.test" and msg["In-Reply-To"] == "<invite@example.test>"
-    assert msg.get_payload()[1].get_payload(decode=True) == original
+    attached_pdf = msg.get_payload()[1]
+    assert attached_pdf.get_payload(decode=True) == original
+    assert attached_pdf.get_content_type() == "application/pdf"
+    assert attached_pdf.get_filename() == "Synthetic-Candidate_Motivation-Letter_Example.pdf"
+    assert c.post(G+"/drafts", json=fields|{"attachments":[attachment, attachment]}).status_code == 422
     for body, expected in [(fields["body"],409),("Different message",502),("Different message",409)]:
         r = c.post(G+"/drafts",json=fields|{"body":body}).json()
         p = f"{G}/drafts/{r['id']}"

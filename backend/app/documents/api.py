@@ -3,6 +3,8 @@ import hashlib
 import json
 import os
 import stat
+import re
+import unicodedata
 from pathlib import Path
 from uuid import UUID, uuid4
 from typing import Literal
@@ -25,6 +27,7 @@ from app.documents.content import (
 from app.documents.models import Document
 from app.documents.render import render_pdf
 from app.profile.store import verified_entries
+from app.matching.rules import VERSION as MATCH_VERSION, evaluate
 from app.profile.languages import needs_language_review
 
 router = APIRouter(prefix="/api/profile/documents", tags=["Documents"])
@@ -37,20 +40,20 @@ def inputs(db, options):
     records = verified_entries(
         db, SECTIONS | {"destination", "duration", "availability"}
     )
-    context = [job.title, job.company, job.description, job.analysis] if job else None
+    context = [job.title, job.company, job.location, job.description] if job else None
     checksum = hashlib.sha256(
         json.dumps(
-            ["document-v2", context, [r.model_dump() for r in records]], sort_keys=True
+            ["document-v2", MATCH_VERSION, context, [r.model_dump() for r in records]], sort_keys=True
         ).encode()
     ).hexdigest()
-    return job, [r for r in records if r.section in SECTIONS], checksum
+    return job, records, checksum
 
 
 def metadata(row):
     return {
         k: getattr(row, k)
         for k in ("id", "version", "kind", "language", "template", "job_id", "created")
-    }
+    } | {"pdf_available": row.kind == "cv" or bool(row.pdf_sha256)}
 
 
 def root(request):
@@ -71,11 +74,27 @@ def filename(row):
     )
 
 
+def recruiter_filename(name: str, kind: str, company: str, extension: str = "pdf"):
+    def safe_part(value, fallback):
+        ascii_text = unicodedata.normalize("NFKD", value).encode("ascii", "ignore").decode()
+        return re.sub(r"[^a-zA-Z0-9]+", "-", ascii_text).strip("-")[:45].rstrip("-") or fallback
+
+    label = {"cv": "CV", "letter": "Motivation-Letter"}[kind]
+    return f"{safe_part(name, 'Candidate')}_{label}_{safe_part(company, 'Employer')}.{extension}"
+
+
+def write_file(path, data):
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as file:
+        file.write(data)
+
+
 @router.post("/draft")
 def prepare(options: Options, request: Request):
     with Session(request.app.state.engine) as db:
         job, records, revision = inputs(db, options)
-        reasons = selection(records, job, job.analysis if job else None)
+        analysis = evaluate(job, records) if job else None
+        records = [r for r in records if r.section in SECTIONS]
+        reasons = selection(records, job, analysis)
         selected = list(reasons)
         indexed = {r.id: r for r in records}
         return dict(
@@ -103,7 +122,7 @@ async def generate(options: Generation, request: Request):
                 raise HTTPException(
                     409, "Profile or job changed. Prepare a fresh draft."
                 )
-            indexed = {r.id: r for r in records}
+            indexed = {r.id: r for r in records if r.section in SECTIONS}
             if (
                 len(options.entries) != len(set(options.entries))
                 or not set(options.entries) <= indexed.keys()
@@ -119,9 +138,13 @@ async def generate(options: Generation, request: Request):
             else:
                 data = (options.draft or draft(options, chosen, job)).encode()
         directory = root(request)
-        if options.kind == "cv":
+        pdf = None
+        if options.kind in {"cv", "letter"}:
             try:
-                data = await render_pdf(payload, directory)
+                if options.kind == "cv":
+                    data = await render_pdf(payload, directory)
+                else:
+                    pdf = await render_pdf({"letter": data.decode()}, directory)
             except (ValueError, TimeoutError, OSError):
                 raise HTTPException(
                     422,
@@ -129,6 +152,7 @@ async def generate(options: Generation, request: Request):
                 ) from None
         token = uuid4().hex
         path = directory / token
+        companion = path.with_suffix(".pdf")
         series = f"{options.job_id or 0}:{options.kind}:{options.language}"
         try:
             with Session(state.engine) as db, db.begin():
@@ -155,16 +179,18 @@ async def generate(options: Generation, request: Request):
                     template=options.template,
                     job_id=options.job_id,
                     created=datetime.now(UTC),
+                    input_revision=revision,
+                    pdf_sha256=hashlib.sha256(pdf).hexdigest() if pdf else None,
                 )
-                with os.fdopen(
-                    os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb"
-                ) as file:
-                    file.write(data)
+                write_file(path, data)
+                if pdf is not None:
+                    write_file(companion, pdf)
                 db.add(row)
                 db.flush()
                 result = metadata(row)
         except Exception:
             path.unlink(missing_ok=True)
+            companion.unlink(missing_ok=True)
             raise
         return result
 
@@ -190,9 +216,11 @@ def get_document(db, key):
     return row
 
 
-def read_document(row, request):
+def read_document(row, request, *, pdf=False):
     try:
         path = root(request) / UUID(row.token).hex
+        if pdf:
+            path = path.with_suffix(".pdf")
         with os.fdopen(
             os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb"
         ) as handle:
@@ -203,6 +231,8 @@ def read_document(row, request):
             raise OSError
     except (OSError, ValueError):
         raise HTTPException(404, "Document file unavailable") from None
+    if pdf and hashlib.sha256(data).hexdigest() != row.pdf_sha256:
+        raise HTTPException(409, "The saved letter PDF has changed. Generate a new version.")
     return data
 
 
@@ -211,8 +241,11 @@ async def file(key: int, request: Request, download: bool = False, format: Liter
     state = request.app.state
     with Session(state.engine) as db:
         row = get_document(db, key)
-        data, name, kind = read_document(row, request), filename(row), row.kind
-    if format == "pdf" and kind == "letter":
+        stored_pdf = format == "pdf" and row.kind == "letter" and bool(row.pdf_sha256)
+        data, name, kind = read_document(row, request, pdf=stored_pdf), filename(row), row.kind
+    if stored_pdf:
+        name = name.removesuffix(".txt") + ".pdf"
+    elif format == "pdf" and kind == "letter":
         if state.document_lock.locked():
             raise HTTPException(409, "Document generation is busy")
         async with state.document_lock:
@@ -248,5 +281,13 @@ def delete(key: int, request: Request):
             .limit(1)
         ):
             raise HTTPException(409, "This version is attached to an application.")
-        (root(request) / UUID(row.token).hex).unlink(missing_ok=True)
+        if db.scalar(text(
+            "SELECT 1 FROM application_event, json_each(approval, '$.package.documents') AS item "
+            "WHERE json_extract(item.value, '$.id') = :key LIMIT 1"
+        ), {"key": key}):
+            raise HTTPException(409, "This version belongs to a historical application approval.")
+        path = root(request) / UUID(row.token).hex
+        path.unlink(missing_ok=True)
+        if row.pdf_sha256:
+            path.with_suffix(".pdf").unlink(missing_ok=True)
         row.deleted = True

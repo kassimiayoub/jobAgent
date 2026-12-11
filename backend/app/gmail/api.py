@@ -17,9 +17,10 @@ from app.applications.api import snapshot as package_snapshot
 from app.applications.models import Application
 from app.applications.workflow import write
 from app.discovery.models import Job
-from app.documents.api import read_document, filename, metadata
+from app.documents.api import read_document, filename, metadata, recruiter_filename
 from app.documents.models import Document
 from app.documents.content import email_parts
+from app.profile.store import verified_entries
 from app.gmail.classify import CATEGORIES, inspect_message
 from app.gmail.models import Mailbox, Message, Outgoing
 
@@ -352,6 +353,11 @@ def material(db, owner, content, request):
         if original.category == "unrelated" or original.application_id != content.application_id:
             raise HTTPException(409, "Review the message association before replying.")
     manifest = []
+    kinds = set()
+    job = db.get(Job, app.job_id) if app else None
+    candidate = app.contents["name"] if app else ""
+    if content.attachments and not candidate:
+        candidate = next((row.value for row in verified_entries(db, {"name"})), "")
     for key in content.attachments:
         d = db.get(Document, key)
         if (
@@ -364,20 +370,22 @@ def material(db, owner, content, request):
             raise HTTPException(
                 422, "Choose a tailored CV or motivation letter for this application."
             )
-        data = read_document(d, request)
-        manifest.append(
-            {
-                "id": key,
-                "version": d.version,
-                "filename": filename(d),
-                "sha256": hashlib.sha256(data).hexdigest(),
-            }
+        if d.kind in kinds:
+            raise HTTPException(422, "Choose at most one CV and one motivation letter.")
+        kinds.add(d.kind)
+        pdf = d.kind == "cv" or bool(d.pdf_sha256)
+        data = read_document(d, request, pdf=bool(d.pdf_sha256))
+        name = (
+            recruiter_filename(candidate, d.kind, job.company)
+            if d.input_revision and pdf else filename(d)
         )
+        manifest.append({
+            "id": key, "version": d.version, "filename": name,
+            "sha256": hashlib.sha256(data).hexdigest(),
+        })
         msg.add_attachment(
-            data,
-            maintype="application" if d.kind == "cv" else "text",
-            subtype="pdf" if d.kind == "cv" else "plain",
-            filename=filename(d),
+            data, maintype="application" if pdf else "text",
+            subtype="pdf" if pdf else "plain", filename=name,
         )
     review = {
         "account": owner,
@@ -421,6 +429,13 @@ def compose(
             if app
             else []
         )
+        if app and not m:
+            present = {doc.id for doc in docs}
+            for key in (app.cv_id, app.letter_id):
+                if key and key not in present:
+                    doc = db.get(Document, key)
+                    if doc and not doc.deleted and doc.job_id == app.job_id:
+                        docs.append(doc)
         default = "Thank you for your message. I will review the details and follow up."
         subject, message = email_parts(
             app.contents["message"] if app else "",
@@ -529,7 +544,8 @@ def send(key: int, body: Approval, request: Request):
             if row.application_id and not row.message_id:
                 app = db.get(Application, row.application_id)
                 if (app.status not in ("approved", "applied") or not app.approval
-                        or package_snapshot(db, app, request)[1] != app.approval["digest"]):
+                        or package_snapshot(db, app, request)[1] != app.approval["digest"]
+                        or set(Content(**row.content).attachments) != {key for key in (app.cv_id, app.letter_id) if key}):
                     raise HTTPException(409, "Approve the current application package before sending.")
             data = {"raw": base64.urlsafe_b64encode(msg.as_bytes()).decode()}
             if preview["thread"]:

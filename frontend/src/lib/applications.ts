@@ -36,6 +36,8 @@ export type ApplicationRow = {
   responded: string | null
   title: string
   company: string
+  location: string
+  documents_ready: { cv: boolean; letter: boolean }
   match_score: number | null
 }
 export type ApplicationDetail = ApplicationRow &
@@ -45,9 +47,13 @@ export type ApplicationDetail = ApplicationRow &
     contents: Contents
     approval: string | null
     missing: string[]
+    ready_for_review: boolean
+    analysis_state: "current" | "missing" | "outdated"
+    requirements_to_review: string[]
+    warnings: string[]
     transitions: Stage[]
     verified_answers: Answer[]
-    documents: { id: number; kind: string; version: number; language: string }[]
+    documents: { id: number; kind: string; version: number; language: string; pdf_available: boolean; freshness: string; suggested: boolean }[]
     history: { id: number; created: string; status: Stage; action: string; detail: string }[]
   }
 export type ApplicationStats = {

@@ -82,3 +82,33 @@ it("shows real rows in the table and filtered Kanban", async () => {
   fireEvent.change(screen.getByLabelText("Search applications"), { target: { value: "missing" } })
   await waitFor(() => expect(screen.queryByRole("link", { name: "Backend internship" })).toBeNull())
 })
+
+it("shows readiness and lets the owner stage a suggested version before saving", async () => {
+  const writes: unknown[] = []
+  const preparing = {
+    ...row,
+    status: "preparing",
+    ready_for_review: true,
+    analysis_state: "outdated",
+    requirements_to_review: ["Verify availability"],
+    warnings: [],
+    transitions: ["awaiting_approval"],
+    documents: [
+      ...row.documents,
+      { id: 6, kind: "letter", version: 3, language: "en", suggested: true, pdf_available: true },
+    ],
+  }
+  vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+    if (init.method === "POST") writes.push(JSON.parse(String(init.body)))
+    return Response.json(preparing)
+  })
+  mount(<ApplicationDetails id="4" />)
+  await screen.findByText("Ready for review")
+  expect(screen.getByText("Saved analysis is outdated.")).toBeTruthy()
+  expect(screen.getByText("Verify availability")).toBeTruthy()
+  fireEvent.click(screen.getByRole("button", { name: "Select suggested versions" }))
+  await screen.findByText("Save edits to check readiness.")
+  expect(writes).toEqual([])
+  fireEvent.click(screen.getByRole("button", { name: "Save package changes" }))
+  await waitFor(() => expect(writes[0]).toMatchObject({ revision: 3, letter_id: 6 }))
+})

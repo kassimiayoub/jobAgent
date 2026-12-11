@@ -109,15 +109,27 @@ def test_prepare_approve_and_track(directory):
             == 403
         )
         with ZipFile(BytesIO(c.get(url + "/package").content)) as archive:
-            facts = json.loads(archive.read("application.json"))
+            facts = json.loads(archive.read("private/application.json"))
             assert facts["approval"] == detail()["approval"]
             assert any(doc["id"] == letter for doc in facts["documents"])
-            assert "July 1" in archive.read("screening-answers.txt").decode()
-            assert any(name.endswith(".pdf") for name in archive.namelist())
+            assert "July 1" in archive.read("private/screening-answers.txt").decode()
+            assert {
+                "recruiter/Synthetic-Candidate_CV_Example.pdf",
+                "recruiter/Synthetic-Candidate_Motivation-Letter_Example.pdf",
+                "private/application-email.txt",
+                "private/screening-answers.txt",
+                "private/application.json",
+            } == set(archive.namelist())
+            assert any(doc.get("pdf_sha256") for doc in facts["documents"])
+        with ZipFile(BytesIO(c.get(url + "/package?scope=recruiter").content)) as recruiter:
+            assert set(recruiter.namelist()) == {
+                "Synthetic-Candidate_CV_Example.pdf", "Synthetic-Candidate_Motivation-Letter_Example.pdf",
+            }
+            assert all(recruiter.read(name).startswith(b"%PDF") for name in recruiter.namelist())
         pdf_path = next(
             path
             for path in (directory / "documents").iterdir()
-            if path.read_bytes().startswith(b"%PDF")
+            if not path.suffix and path.read_bytes().startswith(b"%PDF")
         )
         original = pdf_path.read_bytes()
         pdf_path.write_bytes(original + b"changed")
@@ -152,3 +164,52 @@ def test_prepare_approve_and_track(directory):
             h["detail"] == "Submitted on the original site"
             for h in persisted["history"]
         )
+
+
+def test_package_readiness_and_latest_suggestions(client):
+    save(client, "name", "Camille Éxample")
+    save(client, "skill", "Python")
+    role = job(client, "Web intern", "Required: Python and Docker.")
+    path = BASE + "/" + str(client.post(BASE, json={"job_id": role}).json()["id"])
+
+    def detail():
+        return client.get(path).raise_for_status().json()
+
+    def advance(status, confirmed=False):
+        return client.post(path + "/status", json={
+            "revision": detail()["revision"], "status": status, "confirmed": confirmed,
+        })
+
+    advance("preparing").raise_for_status()
+    assert not detail()["ready_for_review"]
+    assert detail()["analysis_state"] == "missing"
+    assert any("Docker" in item for item in detail()["requirements_to_review"])
+    assert client.post(path + "/generate-cv", json={"revision": detail()["revision"]}).is_success
+    assert detail()["ready_for_review"]
+    client.post(path + "/generate-letter", json={"revision": detail()["revision"]}).raise_for_status()
+    existing = detail()["letter_id"]
+    advance("awaiting_approval").raise_for_status()
+    advance("approved", True).raise_for_status()
+    approval = detail()["approval"]
+    assert client.post(path + "/generate-letter", json={"revision": detail()["revision"]}).status_code == 409
+    with ZipFile(BytesIO(client.get(path + "/package").content)) as archive:
+        assert "private/screening-answers.txt" not in archive.namelist()
+    options = {"job_id": role, "kind": "letter"}
+    draft = client.post(DOCS + "/draft", json=options).json()
+    version = client.post(DOCS, json=options | {
+        "revision": draft["revision"], "entries": draft["selected"],
+        "draft": "A reviewed update to the motivation letter.",
+    }).raise_for_status().json()["id"]
+    selected = detail()
+    assert selected["letter_id"] == existing and selected["approval"] == approval
+    assert any(doc["id"] == version and doc["suggested"] for doc in selected["documents"])
+    save(client, "skill", "Docker").raise_for_status()
+    assert any(doc["id"] == existing and doc["freshness"] == "outdated" for doc in detail()["documents"])
+    advance("preparing").raise_for_status()
+    row = detail()
+    edit = {key: row[key] for key in ("revision", "contents", "cv_id", "email_id")}
+    client.post(path + "/edit", json=edit | {"letter_id": version}).raise_for_status()
+    assert detail()["approval"] is None
+    assert client.post(f"{DOCS}/{existing}/delete", json={}).status_code == 409
+    assert any(event["action"] == "Status updated" and event["status"] == "approved" for event in detail()["history"])
+    assert advance("applied", True).status_code == 409

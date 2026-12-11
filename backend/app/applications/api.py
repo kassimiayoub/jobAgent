@@ -2,7 +2,7 @@ from datetime import UTC
 import hashlib
 from io import BytesIO
 import json
-import re
+from typing import Literal
 from zipfile import ZipFile
 
 from fastapi import APIRouter, HTTPException, Request, Response, Query
@@ -35,6 +35,9 @@ from app.discovery.service import event
 from app.documents import api as document_api
 from app.documents.content import Generation, Options, draft, recommended
 from app.profile.store import verified_entries
+from app.documents.models import Document
+from app.matching.api import inputs as match_inputs, matching_records, match_signature
+from app.matching.rules import evaluate
 
 router = APIRouter(prefix="/api/profile/applications", tags=["Applications"])
 RESPONSE_STATES = {
@@ -57,7 +60,11 @@ def brief(app, job):
             k: timestamp(getattr(app, k))
             for k in ("created", "updated", "submitted", "responded")
         }
-        | {"title": job.title, "company": job.company, "match_score": job.match_score}
+        | {
+            "title": job.title, "company": job.company, "location": job.location,
+            "match_score": job.match_score,
+            "documents_ready": {"cv": bool(app.cv_id), "letter": bool(app.letter_id)},
+        }
     )
 
 
@@ -69,11 +76,24 @@ def answer_memory(db):
     ]
 
 
+def suggestions(db, job_id, language, revision):
+    result = {}
+    for field, kind in ATTACHMENTS.items():
+        query = select(Document).where(
+            Document.job_id == job_id, Document.deleted.is_(False), Document.kind == kind,
+            Document.language == language,
+        )
+        if kind == "letter":
+            query = query.order_by(Document.pdf_sha256.is_not(None).desc())
+        result[field] = db.scalar(query.order_by((Document.input_revision == revision).desc(), Document.id.desc()).limit(1))
+    return result
+
+
 def seed(db, app, job, request):
     options = Options(job_id=job.id)
-    _, rows, _ = document_api.inputs(db, options)
+    _, rows, document_revision = document_api.inputs(db, options)
     indexed = {r.id: r for r in rows}
-    relevant = [indexed[key] for key in recommended(rows, job, job.analysis)]
+    relevant = [indexed[key] for key in recommended(rows, job, evaluate(job, rows))]
     documents_by_kind = {}
     available = documents(db, job.id)
     for doc in available:
@@ -85,11 +105,9 @@ def seed(db, app, job, request):
     )
     language = base.language if base else "en"
     texts = {}
+    suggested = suggestions(db, job.id, language, document_revision)
     for field, kind in ATTACHMENTS.items():
-        doc = next(
-            (d for d in available if d.kind == kind and d.language == language),
-            None,
-        )
+        doc = suggested[field]
         setattr(app, field, doc.id if doc else None)
         if kind != "cv":
             texts[kind] = (
@@ -126,24 +144,25 @@ def seed(db, app, job, request):
 
 def snapshot(db, app, request):
     files = []
+    manifest = []
     for doc in attached(db, app):
         data = document_api.read_document(doc, request)
-        files.append((doc, data))
+        listing = {
+            "id": doc.id, "kind": doc.kind, "version": doc.version,
+            "sha256": hashlib.sha256(data).hexdigest(),
+        }
+        pdf = document_api.read_document(doc, request, pdf=True) if doc.pdf_sha256 else None
+        if pdf is not None:
+            listing["pdf_sha256"] = hashlib.sha256(pdf).hexdigest()
+        manifest.append(listing)
+        files.append((doc, data, pdf))
     envelope = {
         "id": app.id,
         "job_id": app.job_id,
         "action": "manual_application",
         "url": app.url,
         "contents": app.contents,
-        "documents": [
-            {
-                "id": d.id,
-                "kind": d.kind,
-                "version": d.version,
-                "sha256": hashlib.sha256(data).hexdigest(),
-            }
-            for d, data in files
-        ],
+        "documents": manifest,
     }
     digest = hashlib.sha256(json.dumps(envelope, sort_keys=True).encode()).hexdigest()
     return envelope, digest, files
@@ -223,10 +242,16 @@ def search(
         )
     with Session(request.app.state.engine) as db:
         rows = list(db.execute(stmt))
-        return {
-            "items": [brief(app, job) for app, job in rows[:30]],
-            "more": len(rows) > 30,
-        }
+        records = matching_records(db)
+        provider = request.app.state.provider
+        items = []
+        for app, job in rows[:30]:
+            item = brief(app, job)
+            if job.match_score is not None and job.match_key != match_signature(job, provider, records):
+                item["match_score"] = None
+            items.append(item)
+        return {"items": items, "more": len(rows) > 30}
+
 
 
 @router.get("/{key}")
@@ -241,17 +266,49 @@ def detail(key: int, request: Request):
                 .limit(100)
             )
         )
+        job, match_records, match_key = match_inputs(db, app.job_id, request.app.state.provider)
+        options = Options(job_id=app.job_id, language=app.contents["language"])
+        _, _, revision = document_api.inputs(db, options)
+        recommended_docs = suggestions(db, app.job_id, options.language, revision)
+        selected_docs = attached(db, app)
         available = {
-            doc.id: doc for doc in [*documents(db, app.job_id), *attached(db, app)]
+            doc.id: doc for doc in [
+                *documents(db, app.job_id), *selected_docs, *filter(None, recommended_docs.values()),
+            ]
         }
-        return brief(app, db.get_one(Job, app.job_id)) | {
+        analysis_state = "current" if job.match_key == match_key else "outdated" if job.analysis else "missing"
+        analysis = job.analysis if analysis_state == "current" else evaluate(job, match_records)
+        gaps = missing(app)
+        warnings = []
+        if not app.letter_id:
+            warnings.append("Generate or select a motivation letter PDF if the employer requests one.")
+        for doc in selected_docs:
+            if doc.kind == "letter":
+                if not doc.pdf_sha256:
+                    warnings.append("The selected letter is a legacy text version. Generate and select a PDF version for recruiter export.")
+                if document_api.read_document(doc, request).decode() != app.contents["letter"]:
+                    warnings.append("The editable motivation letter differs from the selected version. The export uses the selected version.")
+        return brief(app, job) | {
+            "match_score": job.match_score if analysis_state == "current" else None,
             "revision": app.revision,
             "notes": app.notes,
             "contents": app.contents,
             "approval": app.approval["digest"] if app.approval else None,
-            "documents": [document_api.metadata(doc) for doc in available.values()],
+            "documents": [
+                document_api.metadata(doc) | {
+                    "freshness": "current" if doc.input_revision == revision else "outdated" if doc.input_revision else "untracked",
+                    "suggested": any(candidate and candidate.id == doc.id for candidate in recommended_docs.values()),
+                }
+                for doc in available.values()
+            ],
+            "ready_for_review": app.status == "preparing" and not gaps,
+            "analysis_state": analysis_state,
+            "requirements_to_review": analysis["concerns"] + [
+                item for item in analysis["unknown"] if item.startswith("Verify ")
+            ],
+            "warnings": warnings,
             "verified_answers": answer_memory(db),
-            "missing": missing(app),
+            "missing": gaps,
             "transitions": TRANSITIONS[app.status],
             **{field: getattr(app, field) for field in ATTACHMENTS},
             "history": [
@@ -279,6 +336,7 @@ def edit(key: int, body: Edit, request: Request):
         for field in ATTACHMENTS:
             setattr(app, field, getattr(body, field))
         attached(db, app)
+        app.approval = app.review_digest = None
         record(db, app, "Package edited")
         return {"revision": app.revision}
 
@@ -374,34 +432,82 @@ async def generate_cv(key: int, body: Revision, request: Request):
         return {"revision": app.revision}
 
 
+@router.post("/{key}/generate-letter")
+async def generate_letter(key: int, body: Revision, request: Request):
+    with Session(request.app.state.engine) as db:
+        app = get(db, key, body.revision)
+        if app.status != "preparing" or not app.contents["letter"].strip():
+            raise HTTPException(409, "Save a motivation letter draft while preparing the application.")
+        options = Options(job_id=app.job_id, language=app.contents["language"], kind="letter")
+        content = app.contents["letter"]
+    prepared = document_api.prepare(options, request)
+    created = await document_api.generate(
+        Generation(**options.model_dump(), revision=prepared["revision"],
+                   entries=prepared["selected"], draft=content),
+        request,
+    )
+    with write(request.app.state.engine) as db:
+        app = get(db, key, body.revision)
+        app.letter_id = created["id"]
+        app.approval = app.review_digest = None
+        record(db, app, "Motivation letter PDF generated")
+        return {"revision": app.revision}
+
+
 @router.get("/{key}/package")
-def download(key: int, request: Request):
+def download(key: int, request: Request, scope: Literal["private", "recruiter"] = "private"):
     with Session(request.app.state.engine) as db:
         app = get(db, key)
+        job = db.get_one(Job, app.job_id)
         envelope, digest, files = snapshot(db, app, request)
-        envelope["approval"] = (
-            digest if app.approval and app.approval["digest"] == digest else None
-        )
-        archive = BytesIO()
-        with ZipFile(archive, "w") as bundle:
-            for doc, data in files:
-                bundle.writestr(document_api.filename(doc), data)
-            bundle.writestr("motivation-letter.txt", app.contents["letter"])
-            bundle.writestr("application-email.txt", app.contents["message"])
-            bundle.writestr(
-                "screening-answers.txt",
-                "\n\n".join(
-                    a["question"] + "\n" + a["answer"] for a in app.contents["answers"]
-                ),
-            )
-            bundle.writestr(
-                "application.json", json.dumps(envelope, ensure_ascii=False, indent=2)
-            )
-        return Response(
-            archive.getvalue(),
-            media_type="application/zip",
-            headers={
-                "Content-Disposition": f'attachment; filename="application-{key}.zip"',
-                "X-Content-Type-Options": "nosniff",
-            },
-        )
+        envelope["approval"] = digest if app.approval and app.approval["digest"] == digest else None
+        envelope["notes"] = app.notes
+        envelope["status"] = app.status
+        envelope["submitted"] = timestamp(app.submitted)
+        if scope == "private":
+            envelope["history"] = [
+                {"created": timestamp(item.created), "status": item.status,
+                 "action": item.action, "detail": item.detail, "approval": item.approval}
+                for item in db.scalars(
+                    select(ApplicationEvent).where(ApplicationEvent.application_id == app.id)
+                    .order_by(ApplicationEvent.id.desc()).limit(100)
+                )
+            ]
+        company = job.company
+    archive = BytesIO()
+    with ZipFile(archive, "w") as bundle:
+        recruiter_count = 0
+        for doc, raw, pdf in files:
+            if doc.kind == "cv" or pdf is not None:
+                name = document_api.recruiter_filename(app.contents["name"], doc.kind, company)
+                prefix = "recruiter/" if scope == "private" else ""
+                bundle.writestr(prefix + name, pdf if pdf is not None else raw)
+                recruiter_count += 1
+            elif scope == "private" and doc.kind == "letter":
+                bundle.writestr("private/" + document_api.filename(doc), raw)
+        if scope == "recruiter" and not recruiter_count:
+            raise HTTPException(422, "Select a CV or motivation letter PDF before exporting.")
+        if scope == "private":
+            selected_letter = next((raw for doc, raw, pdf in files if doc.kind == "letter" and pdf is not None), None)
+            if selected_letter and selected_letter.strip() != app.contents["letter"].strip().encode():
+                envelope["selected_letter_text"] = selected_letter.decode()
+            message = app.contents["message"].strip()
+            if message:
+                bundle.writestr("private/application-email.txt", app.contents["message"])
+            saved_email = next((data for doc, data, _ in files if doc.kind == "email"), None)
+            if saved_email and saved_email.strip() != message.encode():
+                bundle.writestr("private/selected-email-version.txt", saved_email)
+            answers = [a for a in app.contents["answers"] if a["answer"].strip()]
+            if answers:
+                bundle.writestr("private/screening-answers.txt", "\n\n".join(
+                    a["question"] + "\n" + a["answer"] for a in answers
+                ))
+            bundle.writestr("private/application.json", json.dumps(envelope, ensure_ascii=False, indent=2, default=str))
+    return Response(
+        archive.getvalue(),
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": f'attachment; filename="application-{key}-{scope}.zip"',
+            "X-Content-Type-Options": "nosniff",
+        },
+    )

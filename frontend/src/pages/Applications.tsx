@@ -10,7 +10,7 @@ import {
   type Attachments,
   type Stage,
 } from "@/lib/applications"
-import { downloadProfileFile, ProfileError } from "@/lib/profile"
+import { downloadProfileFile, profileRequest, ProfileError } from "@/lib/profile"
 
 function Failure({ error }: { error: Error }) {
   return (
@@ -134,6 +134,9 @@ export function Applications() {
               <tr>
                 <th>Position</th>
                 <th>Company</th>
+                <th>Location</th>
+                <th>Match</th>
+                <th>Documents</th>
                 <th>Status</th>
                 <th>Updated</th>
               </tr>
@@ -145,6 +148,9 @@ export function Applications() {
                     <Link to={"/applications/" + row.id}>{row.title}</Link>
                   </td>
                   <td>{row.company}</td>
+                  <td>{row.location || "—"}</td>
+                  <td>{row.match_score == null ? "—" : row.match_score + "/100"}</td>
+                  <td>{row.documents_ready?.cv ? "CV selected" : "CV missing"} · {row.documents_ready?.letter ? "Letter selected" : "No letter"}</td>
                   <td>{stages[row.status]}</td>
                   <td>{new Date(row.updated).toLocaleDateString()}</td>
                 </tr>
@@ -238,27 +244,40 @@ function PackageEditor({
                   <option value="">No version selected</option>
                   {versions.map((d) => (
                     <option value={d.id} key={d.id}>
-                      {d.language.toUpperCase()} · Version {d.version}
+                      {d.language.toUpperCase()} · Version {d.version}{d.suggested ? " · Suggested" : ""}{d.freshness === "outdated" ? " · Outdated inputs" : ""}
                     </option>
                   ))}
                 </select>
               </label>
-              {active && docs[key] === row[key] && (
-                <button
-                  onClick={() =>
-                    action("document", { id: active.id, kind: active.kind, version: active.version })
-                  }
-                >
-                  Download {fields[key][0]}
-                </button>
-              )}
+              {active && <>
+                {active.freshness === "untracked" && <small>Original source revision unavailable</small>}
+                {active.kind === "letter" && !active.pdf_available && <small>Legacy text version</small>}
+                {active.kind !== "email" && (
+                  <button onClick={() => action("preview", { id: active.id, kind: active.kind, version: active.version })}>
+                    Preview {fields[key][0]}
+                  </button>
+                )}
+                <button onClick={() =>
+                  action("document", { id: active.id, kind: active.kind, version: active.version, pdf: active.pdf_available })
+                }>Download {fields[key][0]}</button>
+              </>}
             </div>
           )
         })}
       </div>
       {editable && (
         <div className="profile-actions">
-          <Link to={"/cv-studio?job=" + row.job_id}>Open CV Studio for this internship</Link>
+          <Link to={"/cv-studio?job=" + row.job_id + "&language=" + contents.language}>
+            {row.cv_id ? "Regenerate CV in CV Studio" : "Open CV Studio"}
+          </Link>
+          <button onClick={() => setDocs((current) => ({
+            ...current,
+            cv_id: row.documents.find((doc) => doc.kind === "cv" && doc.suggested)?.id ?? current.cv_id,
+            letter_id: row.documents.find((doc) => doc.kind === "letter" && doc.suggested)?.id ?? current.letter_id,
+          }))}>Select suggested versions</button>
+          <button disabled={dirty || !row.contents.letter.trim()} onClick={() => action("/generate-letter", {})}>
+            {row.letter_id ? "Generate new letter PDF version" : "Generate letter PDF"}
+          </button>
           {!row.cv_id && (
             <button disabled={dirty} onClick={() => action("/generate-cv", {})}>
               Generate tailored CV
@@ -408,16 +427,29 @@ export function ApplicationDetails({ id }: { id: string }) {
   const [feedback, setFeedback] = useState("")
   const [note, setNote] = useState("")
   const [next, setNext] = useState<Stage | "">("")
+  const [preview, setPreview] = useState<{ url: string; title: string }>()
+  useEffect(() => {
+    const url = preview?.url
+    return () => { if (url) URL.revokeObjectURL(url) }
+  }, [preview])
   const change = useMutation({
     mutationFn: async ({ path, body }: { path: string; body: object }) => {
       if (path === "copy" && "text" in body) return navigator.clipboard.writeText(String(body.text))
-      if (path === "document" && "id" in body && "kind" in body && "version" in body)
-        return downloadProfileFile(
-          "/documents/" + body.id + "/file?download=true",
-          body.kind + "-v" + body.version + (body.kind === "cv" ? ".pdf" : ".txt"),
-        )
-      if (path === "bundle")
-        return downloadProfileFile("/applications/" + id + "/package", "application-" + id + ".zip")
+      if ((path === "document" || path === "preview") && "id" in body && "kind" in body && "version" in body) {
+        const pdf = path === "preview" || ("pdf" in body && body.pdf)
+        const file = "/documents/" + body.id + "/file?format=" + (pdf ? "pdf" : "text")
+        const name = body.kind + "-v" + body.version
+        if (path === "preview") {
+          const data = await (await profileRequest(file)).blob()
+          setPreview({ url: URL.createObjectURL(data), title: name })
+          return
+        }
+        return downloadProfileFile(file + "&download=true", name + (pdf ? ".pdf" : ".txt"))
+      }
+      if (path === "bundle") {
+        const scope = "scope" in body && body.scope === "recruiter" ? "recruiter" : "private"
+        return downloadProfileFile("/applications/" + id + "/package?scope=" + scope, "application-" + id + "-" + scope + ".zip")
+      }
       await application("/" + id + path, { ...body, revision: query.data?.revision })
       await cache.invalidateQueries({ queryKey: ["applications"] })
     },
@@ -425,6 +457,7 @@ export function ApplicationDetails({ id }: { id: string }) {
       setFeedback(
         input.path === "copy"
           ? "Copied"
+          : input.path === "preview" ? "Preview ready"
           : input.path === "document" || input.path === "bundle"
             ? "Download ready"
             : "Application updated",
@@ -443,6 +476,9 @@ export function ApplicationDetails({ id }: { id: string }) {
     )
   if (!query.data) return <p>Loading application…</p>
   const row = query.data
+  const stageUpdates = row.transitions.filter((status) =>
+    !["preparing", "awaiting_approval", "approved", "applied"].includes(status)
+  )
   const action = (path: string, body: object) => {
     setFeedback("")
     change.mutate({ path, body })
@@ -467,18 +503,33 @@ export function ApplicationDetails({ id }: { id: string }) {
           {row.title} · {row.company}
         </h2>
         <p>
-          {stages[row.status]}
+          {stages[row.status]}{row.location && " · " + row.location}
           {row.match_score == null ? "" : " · Match " + row.match_score + "/100"}
         </p>
         {row.submitted && <p>Submission confirmed {new Date(row.submitted).toLocaleString()}</p>}
         {row.approval && <p>Package approved</p>}
+        {row.analysis_state && row.analysis_state !== "current" && (
+          <p>{row.analysis_state === "outdated" ? "Saved analysis is outdated." : "No current analysis."} <Link to={"/jobs/" + row.job_id}>Analyze internship</Link></p>
+        )}
+        {row.status === "preparing" && (
+          <p role="status">{dirty ? "Save edits to check readiness." : row.ready_for_review ? "Ready for review" : "Package needs information"}</p>
+        )}
+        {row.warnings?.map((warning) => <p key={warning}>{warning}</p>)}
+        {!!row.requirements_to_review?.length && <details>
+          <summary>Unresolved job requirements</summary>
+          <ul>{row.requirements_to_review.map((item) => <li key={item}>{item}</li>)}</ul>
+        </details>}
         <div className="profile-actions">
           <Link to={"/jobs/" + row.job_id}>Job details</Link>
           <a href={row.url} target="_blank" rel="noopener noreferrer">
             Original application link ↗
           </a>
           <button disabled={change.isPending} onClick={() => action("bundle", {})}>
-            Download package
+            Download private package
+          </button>
+          <button disabled={!!change.isPending || (!row.cv_id && !row.documents.some((doc) => doc.id === row.letter_id && doc.pdf_available))}
+                  onClick={() => action("bundle", { scope: "recruiter" })}>
+            Download recruiter PDFs
           </button>
         </div>
         {row.status === "preparing" && row.missing.length > 0 && (
@@ -492,30 +543,30 @@ export function ApplicationDetails({ id }: { id: string }) {
         {row.transitions.length > 0 && (
           <fieldset disabled={change.isPending}>
             <div className="discovery-fields">
-              <label>
+              {stageUpdates.length > 0 && <label>
                 Status update
                 <select value={next} onChange={(e) => setNext(e.target.value as Stage | "")}>
                   <option value="">Select next status</option>
-                  {row.transitions.map((s) => (
+                  {stageUpdates.map((s) => (
                     <option key={s} value={s}>
-                      {s === "preparing" && row.status !== "shortlisted" ? "Request changes" : stages[s]}
+                      {stages[s]}
                     </option>
                   ))}
                 </select>
-              </label>
+              </label>}
               <label>
                 History note (optional)
                 <input value={note} maxLength={2000} onChange={(e) => setNote(e.target.value)} />
               </label>
             </div>
-            <button
-              disabled={!next || (next === "awaiting_approval" && dirty)}
+            {stageUpdates.length > 0 && <button
+              disabled={!next}
               onClick={() => {
                 if (next) transition(next)
               }}
             >
               Update status
-            </button>
+            </button>}
             {row.status === "shortlisted" && (
               <button onClick={() => transition("preparing")}>Prepare package</button>
             )}
@@ -534,7 +585,10 @@ export function ApplicationDetails({ id }: { id: string }) {
               </>
             )}
             {row.status === "approved" && (
-              <button onClick={() => transition("applied")}>Confirm manual submission</button>
+              <>
+                <button onClick={() => transition("applied")}>Confirm manual submission</button>
+                <button onClick={() => transition("preparing")}>Request changes</button>
+              </>
             )}
           </fieldset>
         )}
@@ -546,6 +600,10 @@ export function ApplicationDetails({ id }: { id: string }) {
           <PackageEditor key={row.revision} row={row} action={action} onDirty={setDirty} />
         </fieldset>
       )}
+      {preview && <Card className="panel">
+        <button onClick={() => setPreview(undefined)}>Close document preview</button>
+        <iframe title={preview.title} src={preview.url} style={{ width: "100%", height: "68vh", border: 0 }} />
+      </Card>}
       <Notes key={row.notes} value={row.notes} save={(notes) => action("/notes", { notes })} />
       <Card className="panel">
         <h2>Application history</h2>

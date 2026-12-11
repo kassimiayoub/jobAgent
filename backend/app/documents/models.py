@@ -18,3 +18,5 @@ class Document(Base):
     job_id: Mapped[int | None] = mapped_column(ForeignKey("discovered_job.id"))
     created: Mapped[datetime]
     deleted: Mapped[bool] = mapped_column(default=False)
+    input_revision: Mapped[str | None]
+    pdf_sha256: Mapped[str | None]

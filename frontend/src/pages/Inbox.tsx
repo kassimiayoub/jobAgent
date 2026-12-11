@@ -33,7 +33,7 @@ type Content = {
   body: string
   attachments: number[]
 }
-type Doc = { id: number; kind: string; version: number; language: string }
+type Doc = { id: number; kind: string; version: number; language: string; pdf_available?: boolean }
 type DraftRef = { id: number; revision: number }
 type Saved = DraftRef & { content: Content; state: string; subject: string }
 type Preview = DraftRef & {
@@ -324,12 +324,12 @@ function Composer({
                 edit({
                   ...content,
                   attachments: e.target.checked
-                    ? [...content.attachments, d.id]
+                    ? [...content.attachments.filter((id) => docs.find((doc) => doc.id === id)?.kind !== d.kind), d.id]
                     : content.attachments.filter((id) => id !== d.id),
                 })
               }
             />
-            {d.kind} · {d.language} · v{d.version}
+            {d.kind} · {d.language} · v{d.version}{d.pdf_available ? " · PDF" : ""}
           </label>
         ))}
       </fieldset>

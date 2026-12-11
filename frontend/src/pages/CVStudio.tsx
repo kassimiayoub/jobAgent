@@ -94,7 +94,7 @@ export function CVStudio() {
   const initialJob = Number(params.get("job")) || null
   const [options, configure] = useState<Options>({
     job_id: initialJob,
-    language: "en",
+    language: params.get("language") === "fr" ? "fr" : "en",
     template: "engineeringresumes",
     kind: "cv",
   })
