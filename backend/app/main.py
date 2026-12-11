@@ -93,7 +93,7 @@ def create_app(directory: Path | None = None) -> FastAPI:
             with app.state.engine.connect() as connection:
                 revision = connection.scalar(text("SELECT version_num FROM alembic_version"))
                 connection.execute(select(Activity.id).limit(1))
-                if revision == "0003_discovery":
+                if revision == "0004_discovery_presets":
                     return Health(status="ready", database="connected", revision=revision)
         except SQLAlchemyError:
             pass

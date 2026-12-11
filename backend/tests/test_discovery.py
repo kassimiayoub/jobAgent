@@ -45,11 +45,18 @@ def test_api_discovery(client):
         return {"rows": [ROW, ROW, ROW | {"job_url": "javascript:invalid"}]}
 
     client.app.state.discovery.fetch = mocked
-    config = cfg["defaults"] | {"sources": ["arbeitnow", "screeningpass"]}
+    config = cfg["defaults"] | {
+        "keywords": ["Stage PFE"],
+        "locations": ["Morocco"],
+        "sources": ["arbeitnow", "screeningpass"],
+    }
     assert client.post(BASE + "/searches", json=config).status_code == 202
     r = finish(client)
     assert r["status"] == "partial" and r["reports"][0] == {
         "source": "arbeitnow",
+        "keyword": "Stage PFE",
+        "location": "Morocco",
+        "distinct": 1,
         "seen": 3,
         "added": 1,
         "existing": 1,
@@ -65,7 +72,12 @@ def test_api_discovery(client):
     assert client.get(BASE + "/jobs?state=shortlisted").json()["total"] == 1
     assert client.get(BASE + "/jobs?page=2").json()["items"] == []
     assert client.post(BASE + "/searches", json=config).status_code == 202
-    assert finish(client)["status"] == "failed"  # persisted cooldown
+    queued = client.get(BASE + "/searches").json()[0]
+    assert queued["status"] == "running"
+    assert (
+        client.get(BASE + "/sources").json()["screeningpass"]["available"] > time.time()
+    )
+    assert client.post(f"{BASE}/searches/{queued['id']}/cancel", json={}).is_success
     with Session(client.app.state.engine) as db, db.begin():
         db.execute(delete(SourceLimit))
     client.post(BASE + "/searches", json=config)
@@ -217,3 +229,210 @@ def test_licensed_jobspy_parser(monkeypatch):
         monkeypatch.setenv("JOBAGENT_HELLOWORK_LICENSED", "1")
         row = fetch("hellowork", cfg, c)[0]
         assert row["id"] == "hw-42" and row["title"] == "Stage PFE"
+
+
+def test_saved_queries_and_manual_links(directory):
+    with local(directory) as c:
+        authorize(c, directory)
+        save(c, "framework", "FastAPI")
+        defaults = c.get(BASE + "/config").json()["defaults"]
+        assert "Backend Developer Intern" in defaults["keywords"]
+        assert defaults["locations"][:3] == ["Morocco", "France", "Remote"]
+        body = {"name": "Morocco and remote", "config": defaults}
+        saved = c.post(BASE + "/presets", json=body)
+        assert saved.status_code == 201
+        assert c.post(BASE + "/presets", json=body).status_code == 409
+        assert (
+            c.post(
+                BASE + "/presets", json=body | {"config": {"keywords": [" "]}}
+            ).status_code
+            == 422
+        )
+        for url in [
+            "javascript:alert(1)",
+            "https://user:pass@example.org/a",
+            "file:///tmp/x",
+        ]:
+            assert c.post(BASE + "/jobs/manual", json={"url": url}).status_code == 422
+        link = "https://example.org/job/manual"
+        result = c.post(
+            BASE + "/jobs/manual", json={"url": link + "?utm_source=test"}
+        ).json()
+        assert result["created"]
+        c.post(f"{BASE}/jobs/{result['id']}/state", json={"state": "shortlisted"})
+        assert c.post(BASE + "/jobs/manual", json={"url": link}).json() == result | {
+            "created": False
+        }
+    with local(directory) as c:
+        authorize(c, directory)
+        assert c.get(f"{BASE}/jobs/{result['id']}").json()["state"] == "shortlisted"
+        preset = c.get(BASE + "/presets").json()[0]
+        assert preset["config"] == defaults
+        assert c.post(f"{BASE}/presets/{preset['id']}/remove", json={}).is_success
+        assert c.get(BASE + "/presets").json() == []
+
+
+def test_queued_source_resumes_and_fixed_board_shared(client):
+    calls = []
+
+    async def fake(source, cfg):
+        calls.append((source, cfg.keyword, cfg.location))
+        return {"rows": [ROW]} if source == "nuitee" else {"rows": []}
+
+    client.app.state.discovery.fetch = fake
+    with Session(client.app.state.engine) as db, db.begin():
+        db.add(SourceLimit(source="arbeitnow", available=time.time() + 0.45))
+    cfg = dict(
+        sources=["arbeitnow", "nuitee"],
+        keywords=["Stage PFE", "Backend", "backend"],
+        locations=["Morocco", "Remote"],
+        days=0,
+    )
+    client.post(BASE + "/searches", json=cfg)
+    run = finish(client)
+    assert [x[0] for x in calls] == ["nuitee", "arbeitnow"]
+    assert len(run["reports"]) == 8 and run["status"] == "completed"
+    assert sum(r["added"] for r in run["reports"]) == 1
+    assert sum(r["existing"] for r in run["reports"]) == 1
+    assert all(not r["error"] for r in client.get(BASE + "/sources").json().values())
+
+
+@pytest.mark.parametrize(
+    ("source", "payload", "city"),
+    [
+        (
+            "nuitee",
+            {
+                "jobs": [
+                    {
+                        "id": 18,
+                        "title": "Software Intern",
+                        "location": {"name": "Casablanca"},
+                        "content": "&lt;p&gt;Python&lt;/p&gt;",
+                        "absolute_url": "https://example.org/n",
+                    }
+                ]
+            },
+            "Morocco",
+        ),
+        (
+            "scaleway",
+            [
+                {
+                    "id": "l",
+                    "text": "Software Intern",
+                    "categories": {"location": "Paris", "commitment": "Internship"},
+                    "country": "FR",
+                    "description": "<p>Python</p>",
+                    "hostedUrl": "https://example.org/l",
+                    "workplaceType": "remote",
+                }
+            ],
+            "France",
+        ),
+    ],
+)
+def test_public_employer_feeds(source, payload, city):
+    cfg = Config(keyword="Software", location=city, days=0)
+    with httpx.Client(
+        transport=httpx.MockTransport(lambda r: httpx.Response(200, json=payload))
+    ) as transport:
+        fields = normalize(fetch(source, cfg, transport)[0], cfg, ["Python"])
+    assert fields["skills"] == ["Python"] and fields["description"] == "Python"
+
+
+def test_smartrecruiters_morocco(monkeypatch):
+    monkeypatch.setattr("app.discovery.sources.time.sleep", lambda _: None)
+
+    def upstream(r):
+        assert r.url.path.startswith("/v1/companies/ALTEN/postings")
+        if r.url.path.endswith("/postings"):
+            assert r.url.params["country"] == "ma"
+            return httpx.Response(200, json={"content": [{"id": "42"}]})
+        return httpx.Response(
+            200,
+            json={
+                "name": "Stage PFE",
+                "id": "42",
+                "company": {"name": "ALTEN"},
+                "location": {"country": "ma", "city": "Rabat"},
+                "applyUrl": "https://example.org/post/42",
+                "jobAd": {"sections": {"jobDescription": {"text": "Python"}}},
+                "releasedDate": "2026-01-01",
+            },
+        )
+
+    cfg = Config(keyword="Stage PFE", location="Morocco", days=0)
+    with httpx.Client(transport=httpx.MockTransport(upstream)) as transport:
+        assert (
+            normalize(fetch("alten", cfg, transport)[0], cfg, [])["location"]
+            == "Rabat, Morocco"
+        )
+
+
+def test_query_api_dispatch_and_retry_after(client, monkeypatch):
+    from types import SimpleNamespace
+
+    clock = [time.time()]
+    monkeypatch.setattr(
+        "app.discovery.service.time", SimpleNamespace(time=lambda: clock[0])
+    )
+    calls = []
+
+    async def fake(source, cfg):
+        calls.append((source, cfg.keyword, cfg.location, clock[0]))
+        if len(calls) == 1:
+            return {
+                "error": "HTTP 429: provider rate limit",
+                "cooldown": 90,
+                "rate_limited": True,
+            }
+        return {"rows": [ROW]}
+
+    client.app.state.discovery.fetch = fake
+    client.post(
+        BASE + "/searches",
+        json=dict(
+            sources=["alten", "nuitee"],
+            keywords=["stage", "backend"],
+            locations=["Morocco", "Remote"],
+            days=0,
+        ),
+    )
+    # Advance a virtual provider clock only after a different board has been served.
+    for _ in range(200):
+        if len(calls) >= 2:
+            break
+        time.sleep(0.01)
+    assert [c[0] for c in calls[:2]] == ["alten", "nuitee"]
+    assert client.get(BASE + "/sources").json()["alten"]["available"] == clock[0] + 90
+    # Interrupt this waiter and exercise the remaining combinations using a fresh
+    # run with an advancing clock. Real waits are covered by the queue-resume test.
+    key = client.get(BASE + "/searches").json()[0]["id"]
+    assert client.post(f"{BASE}/searches/{key}/cancel", json={}).is_success
+
+    def advance():
+        clock[0] += 120
+        return clock[0]
+
+    monkeypatch.setattr("app.discovery.service.time", SimpleNamespace(time=advance))
+    calls.clear()
+    client.post(
+        BASE + "/searches",
+        json=dict(
+            sources=["alten"],
+            keywords=["stage", "backend"],
+            locations=["Morocco", "Remote"],
+            days=0,
+        ),
+    )
+    run = finish(client)
+    assert run["status"] == "completed" and len(run["reports"]) == 4
+    assert [(k, loc) for _, k, loc, _ in calls] == [
+        ("stage", "Morocco"),
+        ("stage", "Morocco"),
+        ("backend", "Morocco"),
+        ("stage", "Remote"),
+        ("backend", "Remote"),
+    ]
+    assert sum(r["distinct"] for r in run["reports"]) == 1

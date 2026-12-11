@@ -1,6 +1,8 @@
 import { profileRequest } from "./profile"
 
 export type Filters = {
+  keywords?: string[] | null
+  locations?: string[] | null
   keyword: string
   location: string
   kind: string
@@ -40,6 +42,9 @@ export type Run = {
   current: string | null
   reports: {
     source: string
+    keyword?: string
+    location?: string
+    distinct?: number
     seen: number
     added: number
     existing: number
@@ -54,3 +59,6 @@ export async function discover<T>(path: string, body?: unknown): Promise<T> {
       : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
   return (await profileRequest("/discovery" + path, options)).json()
 }
+
+export type Preset = { id: number; name: string; config: Filters }
+export type SourceStatus = { available: number; checked: number | null; error: string | null }

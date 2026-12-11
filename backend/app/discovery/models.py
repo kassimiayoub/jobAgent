@@ -47,3 +47,12 @@ class SourceLimit(Base):
     __tablename__ = "discovery_source_limit"
     source: Mapped[str] = mapped_column(primary_key=True)
     available: Mapped[float]
+    last_error: Mapped[str | None]
+    checked: Mapped[float | None]
+
+
+class SavedSearch(Base):
+    __tablename__ = "discovery_preset"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(unique=True)
+    config: Mapped[dict] = mapped_column(JSON)

@@ -1,15 +1,26 @@
+import hashlib
+from urllib.parse import urlsplit
 from datetime import UTC, datetime
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from pydantic import BaseModel
-from sqlalchemy import func, or_, select
+from pydantic import BaseModel, Field, HttpUrl, field_validator
+from sqlalchemy import func, or_, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.discovery.models import Job, Search
-from app.discovery.rules import Config, KEYWORDS, SOURCES, allowed, preferences
-from app.discovery.service import event
+from app.discovery.models import Job, SavedSearch, Search, SourceLimit
+from app.discovery.rules import (
+    Config,
+    KEYWORDS,
+    SOURCES,
+    allowed,
+    canonical_url,
+    fold,
+    preferences,
+    safe_url,
+)
+from app.discovery.service import event, store_job
 
 router = APIRouter(prefix="/api/profile/discovery", tags=["Discovery"])
 
@@ -45,6 +56,113 @@ def config(request: Request):
             "skills": skills,
             "sources": {k: SOURCES[k] for k in allowed()},
         }
+
+
+@router.get("/sources")
+def source_status(request: Request):
+    with Session(request.app.state.engine) as db:
+        states = {row.source: row for row in db.scalars(select(SourceLimit))}
+        return {
+            source: {
+                "available": row.available,
+                "checked": row.checked,
+                "error": row.last_error,
+            }
+            if (row := states.get(source))
+            else {"available": 0, "checked": None, "error": None}
+            for source in allowed()
+        }
+
+
+class Preset(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    config: Config
+
+    @field_validator("name")
+    @classmethod
+    def strip_name(cls, value):
+        if not value.strip():
+            raise ValueError("Enter a search name")
+        return value.strip()
+
+
+@router.get("/presets")
+def list_presets(request: Request):
+    with Session(request.app.state.engine) as db:
+        return [
+            dict(id=row.id, name=row.name, config=row.config)
+            for row in db.scalars(select(SavedSearch).order_by(SavedSearch.name))
+        ]
+
+
+@router.post("/presets", status_code=201)
+def save_preset(body: Preset, request: Request):
+    try:
+        with Session(request.app.state.engine) as db, db.begin():
+            preset = SavedSearch(name=body.name, config=body.config.model_dump())
+            db.add(preset)
+            db.flush()
+            return {"id": preset.id}
+    except IntegrityError:
+        raise HTTPException(409, "A search with this name already exists") from None
+
+
+@router.post("/presets/{key}/remove")
+def remove_preset(key: int, request: Request):
+    with Session(request.app.state.engine) as db, db.begin():
+        row = db.get(SavedSearch, key)
+        if not row:
+            raise HTTPException(404, "Saved search not found")
+        db.delete(row)
+        return {"id": key}
+
+
+class ManualListing(BaseModel):
+    url: str = Field(min_length=1, max_length=2048)
+    title: str = Field(default="", max_length=300)
+    company: str = Field(default="", max_length=200)
+    location: str = Field(default="", max_length=200)
+    description: str = Field(default="", max_length=20000)
+
+    @field_validator("url")
+    @classmethod
+    def check_link(cls, value):
+        if not safe_url(value):
+            raise ValueError("Enter an HTTP or HTTPS job URL without credentials")
+        HttpUrl(value)
+        return value
+
+
+@router.post("/jobs/manual")
+def manual_import(body: ManualListing, request: Request):
+    url = canonical_url(body.url)
+    title = body.title.strip() or urlsplit(url).hostname
+    company, location = body.company.strip(), body.location.strip()
+    identity = "\x1f".join(map(fold, (title, company, location))) if company else url
+    with Session(request.app.state.engine) as db, db.begin():
+        db.execute(text("BEGIN IMMEDIATE"))
+        job, created = store_job(
+            db,
+            "manual",
+            dict(
+                title=title,
+                company=company,
+                location=location,
+                description=body.description,
+                original_description=body.description,
+                published=None,
+                priority=0,
+                skills=[],
+                identity=hashlib.sha256(identity.encode()).hexdigest(),
+                external_id=None,
+                url=body.url,
+                listing_url=url,
+                canonical_url=url,
+            ),
+        )
+        if created:
+            event(db, "Manual job link saved")
+        return {"id": job.id, "created": created}
 
 
 @router.post("/searches", status_code=202)

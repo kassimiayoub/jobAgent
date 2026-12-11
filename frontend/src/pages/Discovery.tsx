@@ -1,8 +1,16 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { Link } from "react-router-dom"
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query"
 import { Card } from "@/components/ui/card"
-import { discover, type Filters, type Settings, type Listing, type Run } from "@/lib/discovery"
+import {
+  discover,
+  type Filters,
+  type Settings,
+  type Listing,
+  type Run,
+  type Preset,
+  type SourceStatus,
+} from "@/lib/discovery"
 import { ProfileError } from "@/lib/profile"
 
 function Failure({ error }: { error: Error }) {
@@ -77,6 +85,45 @@ function SearchForm({
 }) {
   const [form, set] = useState<Filters>(settings.defaults)
   const action = useAction()
+  const [keywords, setKeywords] = useState((form.keywords ?? [form.keyword]).join("\n"))
+  const [locations, setLocations] = useState((form.locations ?? [form.location]).join("\n"))
+  const [name, setName] = useState("")
+  const [selected, selectPreset] = useState("")
+  const presets = useQuery({
+    queryKey: ["discovery", "presets"],
+    queryFn: () => discover<Preset[]>("/presets"),
+  })
+  const states = useQuery({
+    queryKey: ["discovery", "sources"],
+    queryFn: () => discover<Record<string, SourceStatus>>("/sources"),
+    refetchInterval: running ? 2000 : 15000,
+  })
+  const [now, setNow] = useState(Date.now() / 1000)
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now() / 1000), 1000)
+    return () => window.clearInterval(timer)
+  }, [])
+  const terms = keywords
+    .split("\n")
+    .map((s) => s.trim())
+    .filter(Boolean)
+  const places = locations
+    .split("\n")
+    .map((s) => s.trim())
+    .filter(Boolean)
+  const body = { ...form, keyword: terms[0], location: places[0], keywords: terms, locations: places }
+  const valid =
+    terms.length > 0 &&
+    terms.length <= 10 &&
+    places.length > 0 &&
+    places.length <= 8 &&
+    [...terms, ...places].every((s) => s.length <= 150) &&
+    form.sources.length > 0
+  function load(config: Filters) {
+    set({ ...config, sources: config.sources.filter((k) => k in settings.sources) })
+    setKeywords((config.keywords ?? [config.keyword]).join("\n"))
+    setLocations((config.locations ?? [config.location]).join("\n"))
+  }
   function update<K extends keyof Filters>(k: K, v: Filters[K]) {
     set({ ...form, [k]: v })
   }
@@ -84,31 +131,37 @@ function SearchForm({
     <Card className="panel">
       <header>
         <h2>Search configuration</h2>
-        {settings.previous && <button onClick={() => set(settings.previous!)}>Use last search</button>}
+        {settings.previous && <button onClick={() => load(settings.previous!)}>Use last search</button>}
       </header>
       <form
         onSubmit={(e) => {
           e.preventDefault()
-          action.mutate({ path: "/searches", body: form }, { onSuccess: onStart })
+          action.mutate({ path: "/searches", body }, { onSuccess: onStart })
         }}
       >
         <div className="discovery-fields">
-          {(["keyword", "location", "skill"] as const).map((k, i) => (
-            <label key={k}>
-              {["Search keyword", "Location or Remote", "Required skill"][i]}
-              <input
-                maxLength={150}
-                list={"options-" + k}
-                value={form[k]}
-                onChange={(e) => update(k, e.target.value)}
-              />
-              <datalist id={"options-" + k}>
-                {[settings.keywords, settings.locations, settings.skills][i].map((s) => (
-                  <option key={s}>{s}</option>
-                ))}
-              </datalist>
-            </label>
-          ))}
+          <label>
+            Keywords · one per line (up to 10)
+            <textarea rows={3} value={keywords} onChange={(e) => setKeywords(e.target.value)} />
+          </label>
+          <label>
+            Locations · one per line (up to 8)
+            <textarea rows={3} value={locations} onChange={(e) => setLocations(e.target.value)} />
+          </label>
+          <label>
+            Required skill
+            <input
+              maxLength={150}
+              list="discovery-skills"
+              value={form.skill}
+              onChange={(e) => update("skill", e.target.value)}
+            />
+            <datalist id="discovery-skills">
+              {settings.skills.map((skill) => (
+                <option key={skill}>{skill}</option>
+              ))}
+            </datalist>
+          </label>
           <label>
             Contract
             <select value={form.kind} onChange={(e) => update("kind", e.target.value)}>
@@ -123,7 +176,7 @@ function SearchForm({
                 [
                   "Maximum age in days (0 for any)",
                   "Duration in months (0 for any)",
-                  "Results per source",
+                  "Match limit per query and source",
                 ][i]
               }
               <input
@@ -138,28 +191,201 @@ function SearchForm({
         </div>
         <fieldset>
           <legend>Permitted sources</legend>
-          {Object.entries(settings.sources).map(([k, name]) => (
-            <label className="source-check" key={k}>
-              <input
-                type="checkbox"
-                checked={form.sources.includes(k)}
-                onChange={(e) =>
-                  update(
-                    "sources",
-                    e.target.checked ? [...form.sources, k] : form.sources.filter((s) => s !== k),
-                  )
-                }
-              />
-              {name}
-            </label>
-          ))}
+          {Object.entries(settings.sources).map(([k, name]) => {
+            const state = states.data?.[k]
+            const wait = Math.max(0, Math.ceil((state?.available ?? 0) - now))
+            return (
+              <div className="discovery-source" key={k}>
+                <label className="source-check">
+                  <input
+                    type="checkbox"
+                    disabled={wait > 0 && !form.sources.includes(k)}
+                    checked={form.sources.includes(k)}
+                    onChange={(e) =>
+                      update(
+                        "sources",
+                        e.target.checked ? [...form.sources, k] : form.sources.filter((s) => s !== k),
+                      )
+                    }
+                  />
+                  <span>
+                    {name}
+                    <small>
+                      {state?.error ??
+                        (state?.checked
+                          ? "Last request succeeded"
+                          : state
+                            ? "No requests recorded"
+                            : "Status unavailable")}
+                      {wait > 0 && ` · Available in ${Math.floor(wait / 60)}m ${wait % 60}s`}
+                    </small>
+                  </span>
+                </label>
+                {wait > 0 && !form.sources.includes(k) && (
+                  <button type="button" onClick={() => update("sources", [...form.sources, k])}>
+                    Queue {name} when available
+                  </button>
+                )}
+              </div>
+            )
+          })}
         </fieldset>
-        <button className="primary" disabled={running || action.isPending || !form.sources.length}>
+        {states.error && <Failure error={states.error} />}
+        <p>
+          {terms.length * places.length * form.sources.length} planned queries · Selected sources on
+          cooldown will wait their turn.
+        </p>
+        <button className="primary" disabled={running || action.isPending || !valid}>
           Search now
         </button>
         {action.error && <Failure error={action.error} />}
       </form>
+      <h3>Saved searches</h3>
+      <div className="discovery-fields">
+        <label>
+          Search name
+          <input maxLength={80} value={name} onChange={(e) => setName(e.target.value)} />
+        </label>
+        <label>
+          Saved configuration
+          <select
+            value={selected}
+            onChange={(e) => {
+              selectPreset(e.target.value)
+              const found = presets.data?.find((p) => String(p.id) === e.target.value)
+              if (found) load(found.config)
+            }}
+          >
+            <option value="">Select a saved search</option>
+            {presets.data?.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <div className="profile-actions">
+        <button
+          disabled={!valid || !name.trim() || action.isPending}
+          onClick={() =>
+            action.mutate(
+              { path: "/presets", body: { name, config: body } },
+              { onSuccess: () => setName("") },
+            )
+          }
+        >
+          Save configuration
+        </button>
+        <button
+          disabled={!selected || action.isPending}
+          onClick={() =>
+            action.mutate(
+              { path: "/presets/" + selected + "/remove", body: {} },
+              { onSuccess: () => selectPreset("") },
+            )
+          }
+        >
+          Remove saved configuration
+        </button>
+      </div>
+      {presets.error && <Failure error={presets.error} />}
     </Card>
+  )
+}
+
+function ManualImport() {
+  const client = useQueryClient()
+  const [open, setOpen] = useState(false)
+  const save = useMutation({
+    mutationFn: (body: Record<string, FormDataEntryValue>) =>
+      discover<{ id: number; created: boolean }>("/jobs/manual", body),
+    onSuccess: () => client.invalidateQueries({ queryKey: ["discovery"] }),
+  })
+  return (
+    <Card className="panel">
+      <button aria-expanded={open} onClick={() => setOpen(!open)}>
+        Import a job URL
+      </button>
+      {open && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            const form = e.currentTarget
+            save.mutate(Object.fromEntries(new FormData(form)), { onSuccess: () => form.reset() })
+          }}
+        >
+          <p>
+            Save a listing from any board locally. JobAgent keeps the link and any details you enter. It
+            makes no request to the website.
+          </p>
+          <div className="discovery-fields">
+            <label>
+              Job URL
+              <input required name="url" type="url" maxLength={2048} />
+            </label>
+            <label>
+              Position (optional)
+              <input name="title" maxLength={300} />
+            </label>
+            <label>
+              Company (optional)
+              <input name="company" maxLength={200} />
+            </label>
+            <label>
+              Location (optional)
+              <input name="location" maxLength={200} />
+            </label>
+            <label>
+              Description (optional)
+              <textarea name="description" maxLength={20000} />
+            </label>
+          </div>
+          <button disabled={save.isPending}>Save job link</button>
+          {save.error && <Failure error={save.error} />}
+          {save.data && (
+            <p role="status">
+              {save.data.created ? "Saved" : "Already in discovery"} ·{" "}
+              <Link to={"/jobs/" + save.data.id}>View opportunity</Link>
+            </p>
+          )}
+        </form>
+      )}
+    </Card>
+  )
+}
+
+function RunSources({ run }: { run: Run }) {
+  return (
+    <>
+      {run.config.sources.map((source) => {
+        const reports = run.reports.filter((r) => r.source === source)
+        const found = reports.reduce((sum, r) => sum + r.added + r.existing, 0)
+        const distinct = reports.every((r) => r.distinct !== undefined)
+          ? reports.reduce((sum, r) => sum + (r.distinct ?? 0), 0)
+          : null
+        const failures = reports.filter((r) => r.error).length
+        return (
+          <details key={source}>
+            <summary>
+              {source} ·{" "}
+              {reports.length === 0
+                ? "No completed queries"
+                : `${distinct === null ? found + " query matches" : distinct + " unique listings"} · ${reports.reduce((sum, r) => sum + r.added, 0)} new · ${failures} failed or skipped`}
+            </summary>
+            {reports.map((r, i) => (
+              <p key={i}>
+                {[r.keyword, r.location].filter(Boolean).join(" · ")} ·{" "}
+                {r.error ??
+                  (r.seen === 0
+                    ? "Source returned zero listings"
+                    : `${r.seen} examined · ${r.added} new · ${r.existing} existing · ${r.filtered} filtered`)}
+              </p>
+            ))}
+          </details>
+        )
+      })}
+    </>
   )
 }
 
@@ -172,21 +398,28 @@ export function Discovery() {
   const [page, setPage] = useState(1),
     [historyPage, setHistory] = useState(1)
   const [filters, setFilters] = useState({ q: "", location: "", state: "all", sort: "priority" })
-  const runs = useQuery({
-    queryKey: ["discovery", "runs", historyPage],
-    queryFn: () => discover<Run[]>("/searches?page=" + historyPage),
+  const latest = useQuery({
+    queryKey: ["discovery", "runs", 1],
+    queryFn: () => discover<Run[]>("/searches?page=1"),
     enabled: !!settings.data,
     refetchInterval: (q) => (q.state.data?.some((r) => r.status === "running") ? 1200 : 10000),
   })
-  const active = runs.data?.find((r) => r.status === "running")
+  const older = useQuery({
+    queryKey: ["discovery", "runs", historyPage],
+    queryFn: () => discover<Run[]>("/searches?page=" + historyPage),
+    enabled: !!settings.data && historyPage > 1,
+  })
+  const runs = historyPage === 1 ? latest : older
+  const active = latest.data?.find((r) => r.status === "running")
   const params = new URLSearchParams({ ...filters, page: String(page) })
   const results = useQuery({
     queryKey: [
       "discovery",
       "jobs",
       params.toString(),
-      runs.data?.[0]?.status,
-      runs.data?.[0]?.reports.length,
+      latest.data?.[0]?.id,
+      latest.data?.[0]?.status,
+      latest.data?.[0]?.reports.length,
     ],
     queryFn: () => discover<{ items: Listing[]; total: number }>("/jobs?" + params),
     enabled: !!settings.data,
@@ -206,26 +439,28 @@ export function Discovery() {
   return (
     <div className="profile discovery">
       <SearchForm settings={settings.data} running={!!active} onStart={() => setHistory(1)} />
+      <ManualImport />
       <Card className="panel">
         <h2>Search history</h2>
+        {active && historyPage > 1 && (
+          <button onClick={() => setHistory(1)}>View active search</button>
+        )}
         {runs.error && <Failure error={runs.error} />}
         {!runs.data?.length && <p>No searches recorded.</p>}
         {runs.data?.map((r) => (
           <article key={r.id}>
             <b>
-              {r.config.keyword || "All keywords"} · {r.config.location || "All locations"}
+              {(r.config.keywords ?? [r.config.keyword || "All keywords"]).join(", ")} ·{" "}
+              {(r.config.locations ?? [r.config.location || "All locations"]).join(", ")}
             </b>
             <p>
               {new Date(r.started).toLocaleString()} · {r.status} · {r.reports.length}/
-              {r.config.sources.length} sources{r.current && " · " + r.current}
+              {r.config.sources.length *
+                (r.config.keywords?.length ?? 1) *
+                (r.config.locations?.length ?? 1)}{" "}
+              queries{r.current && " · " + r.current}
             </p>
-            {r.reports.map((s) => (
-              <p key={s.source}>
-                {s.source} ·{" "}
-                {s.error ??
-                  `${s.seen} examined · ${s.added} new · ${s.existing} existing · ${s.filtered} filtered`}
-              </p>
-            ))}
+            <RunSources run={r} />
             {r.status === "running" && (
               <button
                 disabled={cancel.isPending}

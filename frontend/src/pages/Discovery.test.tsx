@@ -48,16 +48,90 @@ it("submits the edited query with profile defaults and lists persisted jobs", as
       </MemoryRouter>
     </QueryClientProvider>,
   )
-  fireEvent.change(await screen.findByLabelText("Search keyword"), {
-    target: { value: "Software intern" },
+  fireEvent.change(await screen.findByLabelText(/Keywords · one per line/), {
+    target: { value: "Software intern\nStage PFE" },
   })
   fireEvent.click(screen.getByRole("button", { name: "Search now" }))
   await waitFor(() =>
     expect(requests).toEqual([
-      expect.objectContaining({ keyword: "Software intern", location: "Morocco" }),
+      expect.objectContaining({ keywords: ["Software intern", "Stage PFE"], locations: ["Morocco"] }),
     ]),
   )
   expect((await screen.findByRole("link", { name: "Synthetic internship" })).getAttribute("href")).toBe(
     "/jobs/2",
   )
+})
+
+it("loads saved locations, queues a cooling source and saves an external link locally", async () => {
+  const posts: [string, unknown][] = []
+  const defaults = {
+    keyword: "stage",
+    location: "Morocco",
+    sources: ["alten"],
+    days: 0,
+    months: 0,
+    limit: 1,
+    kind: "internship",
+    skill: "",
+  }
+  const config = { ...defaults, keywords: ["stage", "intern"], locations: ["Morocco", "Remote"] }
+  vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+    if (options.method === "POST") {
+      posts.push([url, JSON.parse(String(options.body))])
+      return Response.json({ id: 11, created: true })
+    }
+    if (url.endsWith("/config"))
+      return Response.json({
+        defaults,
+        previous: null,
+        sources: { alten: "ALTEN", nuitee: "Nuitée" },
+        skills: [],
+        keywords: [],
+        locations: [],
+      })
+    if (url.endsWith("/presets"))
+      return Response.json([{ id: 3, name: "Bilingual internships", config }])
+    if (url.endsWith("/sources"))
+      return Response.json({
+        nuitee: {
+          checked: 1,
+          error: "HTTP 429: provider rate limit",
+          available: Date.now() / 1000 + 240,
+        },
+      })
+    if (url.includes("/jobs?")) return Response.json({ items: [], total: 0 })
+    return Response.json([])
+  })
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter>
+        <Discovery />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+  await screen.findByText("Bilingual internships")
+  fireEvent.change(screen.getByLabelText("Saved configuration"), { target: { value: "3" } })
+  expect((screen.getByLabelText(/Locations · one per line/) as HTMLTextAreaElement).value).toBe(
+    "Morocco\nRemote",
+  )
+  expect((screen.getByRole("checkbox", { name: /Nuitée/ }) as HTMLInputElement).disabled).toBe(true)
+  fireEvent.click(screen.getByRole("button", { name: /Queue Nuitée/ }))
+  fireEvent.click(screen.getByRole("button", { name: "Search now" }))
+  await waitFor(() =>
+    expect(posts[0][1]).toMatchObject({
+      keywords: ["stage", "intern"],
+      locations: ["Morocco", "Remote"],
+      sources: ["alten", "nuitee"],
+    }),
+  )
+  fireEvent.click(screen.getByRole("button", { name: "Import a job URL" }))
+  fireEvent.change(screen.getByLabelText("Job URL"), { target: { value: "https://example.org/role" } })
+  fireEvent.click(screen.getByRole("button", { name: "Save job link" }))
+  expect((await screen.findByRole("link", { name: "View opportunity" })).getAttribute("href")).toBe(
+    "/jobs/11",
+  )
+  expect(posts[1]).toEqual([
+    "/api/profile/discovery/jobs/manual",
+    expect.objectContaining({ url: "https://example.org/role" }),
+  ])
 })

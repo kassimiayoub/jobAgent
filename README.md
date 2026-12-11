@@ -56,20 +56,36 @@ The protected API is under `/api/profile`. Swagger's **Authorize** accepts the l
 
 ## Internship discovery
 
-Unlock **My profile**, then open **Internship discovery**. Check the search keyword, location, contract and publication window before selecting **Search now**. The initial form uses verified internship preferences, preferred locations and a recognizable duration. The keyword list includes French and English software internships and Stage PFE. Verified skills are available for filtering. **Use last search** restores the previous configuration.
+Unlock **My profile**, then open **Internship discovery**. Enter one keyword and one location per line in the respective fields. The profile supplies initial French and English terms, preferred locations and a duration when recognizable. Morocco is first in the default location list, followed by up to five profile locations, then France and Remote. Use **Save configuration** to name a reusable search, or **Use last search** to restore the latest run.
 
-Select one or more permitted sources. A search makes a bounded pass through each source in sequence. History shows the current source, progress, new and existing opportunities, filtered counts and individual errors. **Cancel search** stops the current worker. Results from previously completed sources remain saved. A restarted backend marks unfinished searches interrupted.
+**Search now** processes every keyword and location combination for the selected sources. Sources with query APIs receive separate requests. Sources with a fixed feed are read once per run and filtered locally for each combination. The status beside each source shows its last outcome and remaining cooldown. Use the queue button to include a cooling source, or leave it selected if already included. The runner continues with eligible sources first and retries a rate-limited query once after its cooldown. Search history shows completed query counts, unique listings per source, zero results and errors. Cancelling preserves completed results. Restarting the backend interrupts the run and preserves stored cooldowns.
 
-| Source | Coverage and access |
+| Automated source | Scope |
 |---|---|
-| Devoteam via SmartRecruiters | Public employer postings. Queries support keywords and country or city filters, including Morocco and France. The adapter reads the original description and application link for up to the requested number of listings. [Posting API](https://developers.smartrecruiters.com/docs/posting-api) |
-| Screeningpass | Anonymous French internship and apprenticeship searches, including final-year and duration filters. Availability and anonymous offer quotas are provider-controlled. [Service documentation](https://www.screeningpass.ai/en-us/guides/job-search-api-mcp/) |
-| Arbeitnow | One page of the public European feed per search. Keywords and locations are filtered locally. European coverage varies by day. [Public feed documentation](https://www.arbeitnow.com/blog/job-board-api) |
-| HelloWork | Optional native JobSpy search-card parser. Enable JOBAGENT_HELLOWORK_LICENSED only if the operator has permission covering this automated access. The adapter reads one search page; cards may omit descriptions. |
+| ALTEN, Inetum and Devoteam via SmartRecruiters | Employer boards with country or city filters, including Morocco and France. [Posting API](https://developers.smartrecruiters.com/docs/posting-api) |
+| Nuitée via Greenhouse | Employer board that includes Moroccan roles when listed. [Job Board API](https://docs.greenhouse.io/job-board.html) |
+| Scaleway via Lever | Employer board for France and roles explicitly tagged as remote. [Postings API](https://github.com/lever/postings-api) |
+| Screeningpass | French internship and apprenticeship search, subject to anonymous quotas. [Service documentation](https://www.screeningpass.ai/en-us/guides/job-search-api-mcp/) |
+| Arbeitnow | First page of its European feed. [Public feed documentation](https://www.arbeitnow.com/blog/job-board-api) |
+| HelloWork | Optional JobSpy parser. Enable `JOBAGENT_HELLOWORK_LICENSED` only with permission covering automated access. Cards may omit descriptions. |
 
-The results table supports title/company and location filters, status, sorting and pagination. Open a position to read the source description and follow its application link. **Shortlist**, **Dismiss** and **Restore** persist local decisions. Overview counts discovered jobs and non-dismissed jobs with positive deterministic priority. Priority adds two points each for software and final-year terms and up to five for verified skill mentions. This phase makes no AI calls.
+### Other boards and manual import
 
-Use zero for any publication age or duration. A strict date or duration filter excludes listings without sufficient evidence. A location of Remote requires explicit remote metadata. The result limit caps accepted listings per source; bounded source pages can return fewer. Search terms and requested location may be sent to the selected provider. Full profile records and screening answers stay local. Provider names indicate listing provenance. Automated tests and live verification use separate temporary databases.
+JobSpy’s bundled scrapers include LinkedIn, Indeed, Glassdoor and Bayt. The MIT license covers the library. Each provider sets its own rules for automated access, so the dashboard exposes only the sources configured above. **Import a job URL** accepts a listing link and optional title, company, location or description. It saves those fields locally without fetching the page. A duplicate opens the existing record. [JobSpy repository](https://github.com/speedyapply/JobSpy)
+
+| Source | Access decision |
+|---|---|
+| LinkedIn | Manual links. LinkedIn prohibits scraping tools and other automated activity covered by its policy. [Prohibited software policy](https://www.linkedin.com/help/linkedin/answer/a1341387) |
+| Indeed Morocco | Manual links. Automated access depends on permission under Indeed’s terms. [Indeed Morocco terms](https://ma.indeed.com/legal?hl=en) |
+| Glassdoor and Bayt | Manual links. Permission for the bundled JobSpy scrapers was not established. [Glassdoor terms](https://www.glassdoor.com/about/terms/) · [Bayt terms](https://www.bayt.com/en/pages/terms/) |
+| ReKrute | Manual links. Candidate alerts and partner distribution do not establish access to a public listings API. [ReKrute terms](https://www.rekrute.com/fr/conditions-utilisation.html) |
+| Stagiaires.ma, Emploi.ma and MarocAnnonces | Manual links. No permitted public automated listings interface was verified. [Stagiaires.ma](https://www.stagiaires.ma/) · [Emploi.ma terms](https://www.emploi.ma/conditions-generales-utilisation) · [MarocAnnonces FAQ](https://www.marocannonces.com/faq.html) |
+| Welcome to the Jungle | Manual links. Its terms restrict scraping and the documented Welcome Kit interface requires recruiter credentials. [Terms](https://www.welcometothejungle.com/en/pages/terms) · [Welcome Kit API](https://developers.welcomekit.co/) |
+| Other Moroccan company career pages | Manual links unless the employer offers a documented public feed or explicitly permits automation. The combined employer feeds above cover only their listed companies. |
+
+Filter and sort results in the table. Open a position to read its description, follow its application link, shortlist it, dismiss it or restore it. Overview counts stored jobs and non-dismissed jobs with positive deterministic priority. Priority adds two points each for software and final-year terms and up to five for verified skill mentions.
+
+Use zero for any publication age or duration. Strict filters exclude jobs without the necessary evidence. Remote requires source metadata, and result counts depend on the selected boards and their bounded result pages. Query sources receive search keywords and locations. Full profile records and screening answers stay local. Discovery uses no AI calls.
 
 ## Verify
 
@@ -91,6 +107,6 @@ The Markdown extension passed 35 backend tests, five frontend tests, lint, TypeS
 
 ## Phase 3 verification
 
-On the pinned Python 3.12 environment, 46 backend and six frontend tests passed. ESLint, strict TypeScript, the Vite production build and Alembic's schema comparison passed. The migrated workspace reports revision 0003_discovery. The pre-migration backup and upgraded database had identical rows in all four pre-existing application tables; SQLite integrity and foreign-key checks passed.
+The expanded discovery workflow passed 52 backend tests and seven frontend tests, ESLint, TypeScript, the Vite production build and the Alembic schema check. The workspace migrated to `0004_discovery_presets`. A private pre-migration backup confirmed the existing application rows were preserved. SQLite integrity and foreign-key checks passed.
 
-An isolated Chrome session searched Devoteam's public postings, stored one live French internship, viewed its details, shortlisted it and verified the Overview total. That temporary database was discarded. Screeningpass timed out during its live probe; its adapter was tested with a mocked API contract. The licensed HelloWork parser was exercised with a synthetic card. The existing Starlette HTTPX test-client deprecation warning remains.
+A disposable Chrome workspace verified a two-keyword, two-location Scaleway run, per-source counts, preset saving, manual import and shortlisting. Separate live probes found a Moroccan Stage PFE at Inetum and three French internship matches in the Scaleway response. ALTEN returned no listings for the sampled query, and none of Nuitée’s 47 returned listings matched the sampled filters. The tests simulate rate limits and confirm that search continues on another source before resuming the queued one. The Starlette HTTPX test-client deprecation warning remains.

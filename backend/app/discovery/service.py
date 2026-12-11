@@ -10,7 +10,7 @@ from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
 from app.database import Activity
 from app.discovery.models import Job, Search, SourceLimit
-from app.discovery.rules import normalize
+from app.discovery.rules import canonical_url, normalize
 
 
 def event(db, message):
@@ -42,6 +42,62 @@ async def fetch_source(source, cfg):
             await proc.wait()
 
 
+def store_job(db, source, fields):
+    links = {
+        fields["canonical_url"],
+        fields["url"],
+        fields["listing_url"],
+        canonical_url(fields["listing_url"]),
+    }
+    keys = [Job.canonical_url.in_(links), Job.listing_url.in_(links)]
+    if fields["external_id"]:
+        keys.append((Job.source == source) & (Job.external_id == fields["external_id"]))
+    if fields["company"]:
+        identity = Job.identity == fields["identity"]
+        keys.append(
+            identity & (Job.source != source) if fields["external_id"] else identity
+        )
+    old = db.scalar(select(Job).where(or_(*keys)).order_by(Job.id).limit(1))
+    if old:
+        if source != "manual":
+            old.skills, old.priority = fields["skills"], fields["priority"]
+        return old, False
+    job = Job(source=source, **fields)
+    db.add(job)
+    db.flush()
+    return job, True
+
+
+def record_batch(db, run, source, cfg, response, skills, found):
+    report = dict(
+        source=source,
+        keyword=cfg.keyword,
+        location=cfg.location,
+        distinct=0,
+        seen=0,
+        added=0,
+        existing=0,
+        filtered=0,
+    )
+    if "error" in response:
+        report["error"] = response["error"]
+    else:
+        for row in response["rows"]:
+            report["seen"] += 1
+            fields = normalize(row, cfg, skills)
+            if fields is None:
+                report["filtered"] += 1
+                continue
+            job, created = store_job(db, source, fields)
+            if job.id not in found:
+                found.add(job.id)
+                report["distinct"] += 1
+            report["added" if created else "existing"] += 1
+            if report["added"] + report["existing"] >= cfg.limit:
+                break
+    run.reports = [*run.reports, report]
+
+
 class Discovery:
     def __init__(self, engine, fetch=fetch_source):
         self.engine = engine
@@ -70,84 +126,95 @@ class Discovery:
             self.finish(key, "cancelled")
 
     async def run(self, key, cfg, skills):
+        pending = cfg.combinations()
+        total = len(pending)
         failures = 0
+        retried = set()
+        found = {source: set() for source in cfg.sources}
         try:
-            for source in cfg.sources:
+            while pending:
+                now = time.time()
                 with Session(self.engine) as db, db.begin():
+                    gates = {
+                        g.source: g.available for g in db.scalars(select(SourceLimit))
+                    }
+                    unit = next(
+                        (item for item in pending if gates.get(item[0], 0) <= now), None
+                    )
                     run = db.get(Search, key)
-                    run.current = source
-                    gate = db.get(SourceLimit, source)
-                    now = time.time()
-                    blocked = gate is not None and gate.available > now
-                    if not blocked:
-                        db.merge(SourceLimit(source=source, available=now + 60))
-                report = {
-                    "source": source,
-                    "seen": 0,
-                    "added": 0,
-                    "existing": 0,
-                    "filtered": 0,
-                }
-                if blocked:
-                    response = {"error": "Source cooldown active; try later"}
-                else:
-                    try:
-                        response = await self.fetch(source, cfg)
-                    except Exception:
-                        response = {"error": "Source worker failed or timed out"}
-                with Session(self.engine) as db, db.begin():
-                    if "error" in response:
-                        report["error"] = response["error"]
-                        failures += 1
-                        if not blocked:
-                            db.get(SourceLimit, source).available = (
-                                time.time() + response.get("cooldown", 60)
-                            )
+                    if unit is None:
+                        source, _, _ = min(pending, key=lambda item: gates[item[0]])
+                        delay = gates[source] - now
+                        run.current = f"Queued for {source} cooldown"
                     else:
-                        for row in response["rows"]:
-                            report["seen"] += 1
-                            fields = normalize(row, cfg, skills)
-                            if not fields:
-                                report["filtered"] += 1
-                                continue
-                            same_title = Job.identity == fields["identity"]
-                            keys = [Job.canonical_url == fields["canonical_url"]]
-                            if fields["external_id"]:
-                                keys.extend(
-                                    [
-                                        (Job.source == source)
-                                        & (Job.external_id == fields["external_id"]),
-                                        same_title & (Job.source != source),
-                                    ]
-                                )
-                            else:
-                                keys.append(same_title)
-                            old = db.scalar(
-                                select(Job).where(or_(*keys)).order_by(Job.id).limit(1)
-                            )
-                            if old:
-                                old.skills, old.priority = (
-                                    fields["skills"],
-                                    fields["priority"],
-                                )
-                                report["existing"] += 1
-                            else:
-                                db.add(Job(source=source, **fields))
-                                report["added"] += 1
-                            if report["added"] + report["existing"] >= cfg.limit:
-                                break
-                    run = db.get(Search, key)
-                    run.reports = [*run.reports, report]
+                        source, keyword, place = unit
+                        run.current = f"{source} · {keyword} · {place}"
+                        db.merge(SourceLimit(source=source, available=now + 60))
+                if unit is None:
+                    await asyncio.sleep(min(delay, 60))
+                    continue
+
+                query = cfg.model_copy(
+                    update=dict(
+                        keyword=keyword, location=place, keywords=None, locations=None
+                    )
+                )
+                try:
+                    response = await self.fetch(source, query)
+                except Exception:
+                    response = {
+                        "error": "Source worker failed or exceeded its 55-second deadline"
+                    }
+                with Session(self.engine) as db, db.begin():
+                    gate = db.get(SourceLimit, source)
+                    gate.checked = time.time()
+                    gate.last_error = response.get("error")
+                    gate.available = gate.checked + max(
+                        60, response.get("cooldown", 60)
+                    )
                     event(
                         db,
-                        "Discovery source "
-                        + source
-                        + (" failed" if "error" in report else " completed"),
+                        f"Discovery source {source} "
+                        + ("failed" if gate.last_error else "completed"),
                     )
+                if response.get("rate_limited") and unit not in retried:
+                    retried.add(unit)
+                    continue
+                # A fixed board lists the same snapshot regardless of search terms.
+                # Apply each local query to one response, then release it.
+                grouped = (
+                    source in {"nuitee", "scaleway", "arbeitnow"} or "error" in response
+                )
+                batch = (
+                    [item for item in pending if item[0] == source]
+                    if grouped
+                    else [unit]
+                )
+                for item in batch:
+                    with Session(self.engine) as db, db.begin():
+                        run = db.get(Search, key)
+                        _, term, location = item
+                        query = query.model_copy(
+                            update={"keyword": term, "location": location}
+                        )
+                        result = response
+                        if item != unit and "error" in response:
+                            result = {
+                                "error": "Skipped after source failure: "
+                                + response["error"]
+                            }
+                        record_batch(
+                            db, run, source, query, result, skills, found[source]
+                        )
+                        pending.remove(item)
+                    await asyncio.sleep(0)
+                if "error" in response:
+                    failures += len(batch)
+                del response, result
             self.finish(
                 key,
                 "failed"
-                if failures == len(cfg.sources)
+                if failures == total
                 else "partial"
                 if failures
                 else "completed",

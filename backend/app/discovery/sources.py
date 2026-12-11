@@ -1,5 +1,6 @@
 """Short-lived JobSpy worker. A process handles one source, then releases pandas and NumPy."""
 
+import html
 import json
 import sys
 import time
@@ -15,9 +16,10 @@ from app.discovery.rules import Config, allowed
 
 
 class SourceError(Exception):
-    def __init__(self, message, cooldown=60):
+    def __init__(self, message, cooldown=60, rate_limited=False):
         super().__init__(message)
         self.cooldown = cooldown
+        self.rate_limited = rate_limited
 
 
 class PublicBoard(Scraper):
@@ -39,7 +41,15 @@ class PublicBoard(Scraper):
                 except (TypeError, ValueError, OverflowError):
                     wait = 3600 if response.status_code in (401, 403, 429) else 60
                 raise SourceError(
-                    f"Source returned HTTP {response.status_code}", max(60, wait)
+                    f"HTTP {response.status_code}: "
+                    + {
+                        429: "provider rate limit",
+                        401: "authentication required",
+                        403: "access denied",
+                        404: "board or listing unavailable",
+                    }.get(response.status_code, "provider request failed"),
+                    max(60, wait),
+                    response.status_code == 429,
                 )
             body = bytearray()
             for chunk in response.iter_bytes(16384):
@@ -100,12 +110,16 @@ class Screeningpass(PublicBoard):
         return jobs
 
 
-class Devoteam(PublicBoard):
+class SmartRecruiters(PublicBoard):
     """Public employer Posting API. Fetch the original description using the posting ID."""
+
+    def __init__(self, client, config, tenant):
+        super().__init__(client, config)
+        self.tenant = tenant
 
     def scrape(self, scraper_input):
         cfg = self.config
-        base = "https://api.smartrecruiters.com/v1/companies/Devoteam/postings"
+        base = f"https://api.smartrecruiters.com/v1/companies/{self.tenant}/postings"
         params = {"q": cfg.keyword, "limit": cfg.limit}
         countries = {"france": "fr", "morocco": "ma", "maroc": "ma"}
         if cfg.location.casefold() in countries:
@@ -143,6 +157,71 @@ class Devoteam(PublicBoard):
                     description=description,
                     date_posted=r["releasedDate"][:10],
                     is_remote=loc.get("remote", False),
+                )
+            )
+        return jobs
+
+
+SMART_TENANTS = {"devoteam": "Devoteam", "alten": "ALTEN", "inetum": "Inetum2"}
+
+
+class Nuitee(PublicBoard):
+    def scrape(self, scraper_input):
+        rows = self.read(
+            "https://boards-api.greenhouse.io/v1/boards/nuitee/jobs",
+            {"content": "true"},
+        )["jobs"]
+        return [
+            JobPost(
+                id=str(r["id"]),
+                title=r["title"],
+                company="Nuitée",
+                job_url=r["absolute_url"],
+                description=html.unescape(r.get("content") or ""),
+                location=Location(city=r["location"]["name"]),
+                date_posted=(r.get("first_published") or "")[:10] or None,
+                is_remote="remote" in r["location"]["name"].lower(),
+            )
+            for r in rows
+        ]
+
+
+class Scaleway(PublicBoard):
+    def scrape(self, scraper_input):
+        rows = self.read(
+            "https://api.lever.co/v0/postings/scaleway", {"mode": "json", "limit": 100}
+        )
+        jobs = []
+        for r in rows:
+            categories = r.get("categories") or {}
+            description = "\n".join(
+                filter(
+                    None,
+                    [
+                        r.get("description"),
+                        *(b.get("content") for b in r.get("lists", [])),
+                        r.get("additional"),
+                    ],
+                )
+            )
+            jobs.append(
+                JobPost(
+                    id=r["id"],
+                    title=r["text"],
+                    company="Scaleway",
+                    job_url=r["hostedUrl"],
+                    job_url_direct=r.get("applyUrl"),
+                    location=Location(
+                        city=categories.get("location"), country=r.get("country")
+                    ),
+                    description=description,
+                    listing_type=categories.get("commitment"),
+                    is_remote=r.get("workplaceType") == "remote",
+                    date_posted=datetime.fromtimestamp(
+                        r["createdAt"] / 1000, UTC
+                    ).date()
+                    if r.get("createdAt")
+                    else None,
                 )
             )
         return jobs
@@ -193,12 +272,16 @@ class LicensedHelloWork(PublicBoard):
 def fetch(source, cfg, client):
     if source not in allowed():
         raise SourceError("Source is unavailable")
-    board = {
-        "devoteam": Devoteam,
-        "screeningpass": Screeningpass,
-        "arbeitnow": Arbeitnow,
-        "hellowork": LicensedHelloWork,
-    }[source](client, cfg)
+    if source in SMART_TENANTS:
+        board = SmartRecruiters(client, cfg, SMART_TENANTS[source])
+    else:
+        board = {
+            "scaleway": Scaleway,
+            "nuitee": Nuitee,
+            "screeningpass": Screeningpass,
+            "arbeitnow": Arbeitnow,
+            "hellowork": LicensedHelloWork,
+        }[source](client, cfg)
     inputs = ScraperInput(
         search_term=cfg.keyword,
         location=cfg.location,
@@ -232,7 +315,11 @@ def main():
                 "rows": fetch(request["source"], Config(**request["config"]), client)
             }
     except SourceError as exc:
-        response = {"error": str(exc), "cooldown": exc.cooldown}
+        response = {
+            "error": str(exc),
+            "cooldown": exc.cooldown,
+            "rate_limited": exc.rate_limited,
+        }
     except httpx.TimeoutException:
         response = {"error": "Source request timed out", "cooldown": 60}
     except (httpx.HTTPError, KeyError, ValueError, TypeError, OverflowError):

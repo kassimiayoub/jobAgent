@@ -22,6 +22,10 @@ KEYWORDS = [
     "Software Development Internship",
 ]
 SOURCES = {
+    "inetum": "Inetum · SmartRecruiters",
+    "alten": "ALTEN · SmartRecruiters",
+    "nuitee": "Nuitée · Greenhouse",
+    "scaleway": "Scaleway · Lever",
     "devoteam": "Devoteam · SmartRecruiters",
     "screeningpass": "Screeningpass · France",
     "arbeitnow": "Arbeitnow · Europe",
@@ -44,14 +48,36 @@ class Config(BaseModel):
     model_config = ConfigDict(extra="forbid")
     keyword: Short = "Stage PFE"
     location: Short = "France"
+    keywords: list[Short] | None = Field(None, min_length=1, max_length=10)
+    locations: list[Short] | None = Field(None, min_length=1, max_length=8)
     kind: Literal["internship", "pfe", "apprenticeship"] = "internship"
     days: int = Field(30, ge=0, le=365)
     months: int = Field(0, ge=0, le=36)
     skill: Short = ""
     limit: int = Field(5, ge=1, le=10)
-    sources: list[Literal["devoteam", "screeningpass", "arbeitnow", "hellowork"]] = (
-        Field(default_factory=lambda: ["devoteam"], min_length=1, max_length=4)
+    sources: list[str] = Field(
+        default_factory=lambda: ["devoteam"], min_length=1, max_length=len(SOURCES)
     )
+
+    @field_validator("keywords", "locations")
+    @classmethod
+    def distinct(cls, values):
+        if values is None:
+            return None
+        result = {}
+        for value in values:
+            if not value:
+                raise ValueError("Search values must contain text")
+            result.setdefault(fold(value), value)
+        return list(result.values())
+
+    def combinations(self):
+        return [
+            (source, keyword, place)
+            for place in self.locations or [self.location]
+            for keyword in self.keywords or [self.keyword]
+            for source in self.sources
+        ]
 
     @field_validator("sources")
     @classmethod
@@ -101,9 +127,44 @@ def preferences(db):
         )
     durations = " ".join(values({"duration"}))
     match = re.fullmatch(r"\s*(\d{1,2})\s*(?:mois|months?)\s*", durations, re.I)
+    # Only generate role/technology search terms, never send a profile paragraph.
+    evidence = fold(" ".join(skills) + " " + prefs)
+    roles = [
+        (
+            "backend|fastapi|django|spring",
+            "Stage développeur backend",
+            "Backend Developer Intern",
+        ),
+        (
+            "react|vue|angular|full.stack",
+            "Stage développeur full stack",
+            "Full Stack Developer Intern",
+        ),
+        ("devops|kubernetes|terraform", "Stage DevOps", "DevOps Intern"),
+        ("data science|machine learning", "Stage data science", "Data Science Intern"),
+    ]
+    pair = next(
+        ((fr, en) for pattern, fr, en in roles if re.search(pattern, evidence)),
+        ("Stage développement logiciel", "Software Engineer Intern"),
+    )
+    terms = list(dict.fromkeys([keyword, *pair]))
+    places = [
+        "Morocco",
+        *[
+            loc
+            for loc in locations
+            if fold(loc) not in {"maroc", "morocco", "france", "remote"}
+        ][:5],
+        "France",
+        "Remote",
+    ]
     config = Config(
+        keywords=terms,
+        locations=places[:8],
+        sources=["inetum", "alten", "nuitee", "scaleway"],
+        days=0,
         keyword=keyword,
-        location=(locations or ["France"])[0],
+        location="Morocco",
         months=min(36, int(match[1])) if match else 0,
     )
     return (
@@ -114,19 +175,23 @@ def preferences(db):
 
 
 def safe_url(value):
+    if not isinstance(value, str):
+        return None
     try:
-        u = urlsplit(str(value or ""))
+        u = urlsplit(value)
         if (
             u.scheme not in {"https", "http"}
             or not u.hostname
-            or u.username
-            or u.password
-            or any(c.isspace() or c == "\\" for c in value)
+            or u.username is not None
+            or u.password is not None
+            or any(
+                ord(c) < 32 or ord(c) == 127 or c.isspace() or c == "\\" for c in value
+            )
         ):
             return None
         _ = u.port
         return value
-    except (TypeError, ValueError):
+    except ValueError:
         return None
 
 
@@ -162,7 +227,14 @@ def normalize(row, config, skills):
         place
         and place not in fold(location)
         and not (
-            place in {"maroc", "morocco"} and re.search("maroc|morocco", fold(location))
+            place in {"maroc", "morocco"}
+            and re.search(
+                r"\b(maroc|morocco|casablanca|rabat|marrakech|tanger|tangier|agadir|fes|oujda)\b",
+                fold(location),
+            )
+            or place == "france"
+            and fold(location)
+            in {"paris", "lyon", "lille", "bordeaux", "toulouse", "nantes", "paris, fr"}
         )
     ):
         return None
@@ -195,22 +267,7 @@ def normalize(row, config, skills):
             corpus,
         )
     )
-    split = urlsplit(url)
-    canon = urlunsplit(
-        (
-            split.scheme,
-            split.netloc.lower(),
-            split.path.rstrip("/"),
-            urlencode(
-                sorted(
-                    (k, v)
-                    for k, v in parse_qsl(split.query, keep_blank_values=True)
-                    if not k.startswith("utm_")
-                )
-            ),
-            "",
-        )
-    )
+    canon = canonical_url(url)
     identity = hashlib.sha256(
         "\x1f".join(map(fold, (title, company, location))).encode()
     ).hexdigest()
@@ -228,4 +285,23 @@ def normalize(row, config, skills):
         original_description=row.get("description") or "",
         priority=2 * software + 2 * pfe + min(len(matches), 5),
         skills=matches,
+    )
+
+
+def canonical_url(url):
+    split = urlsplit(url)
+    return urlunsplit(
+        (
+            split.scheme,
+            split.netloc.lower(),
+            split.path.rstrip("/"),
+            urlencode(
+                sorted(
+                    (k, v)
+                    for k, v in parse_qsl(split.query, keep_blank_values=True)
+                    if not k.startswith("utm_")
+                )
+            ),
+            "",
+        )
     )
