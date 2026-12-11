@@ -19,7 +19,7 @@ def workspace(tmp_path, monkeypatch):
 
 def test_health_journal_and_restart(workspace):
     with TestClient(workspace, base_url="http://localhost") as client:
-        assert client.get("/api/health").json()["revision"] == "0013_telegram"
+        assert client.get("/api/health").json()["revision"] == "0014_agent"
         assert client.get("/api/activity").json()[0]["message"] == "Workspace service started"
     with TestClient(workspace, base_url="http://localhost") as client:
         latest = client.get("/api/activity?limit=1").json()[0]["id"]

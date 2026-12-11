@@ -4,7 +4,7 @@ The Vite dashboard uses React Router for deep links and TanStack Query for the h
 
 ## Boundaries
 
-The foundation owns HTTP/WebSocket transport, database lifecycle and workspace navigation. Future profile, discovery, matching, documents, applications and communication services share the database. Introduce repositories at domain boundaries and keep protocol-specific details inside adapters. A future single scheduler will claim persistent work, record deadlines and retries, and recover interrupted tasks. Keep external side effects behind explicit approvals and idempotency checks. Uncertain delivery outcomes require reconciliation before retry.
+The foundation owns HTTP/WebSocket transport, database lifecycle and workspace navigation. Future profile, discovery, matching, documents, applications and communication services share the database. Introduce repositories at domain boundaries and keep protocol-specific details inside adapters. One local scheduler claims persistent work, records deadlines and retries, and recovers interrupted tasks. Keep external side effects behind explicit approvals and idempotency checks. Uncertain delivery outcomes require reconciliation before retry.
 
 ## Upstream decisions
 
@@ -41,7 +41,7 @@ SQLite stores the source description and normalized display text. Canonical appl
 
 The matching API uses the protected discovery namespace. It reads only matching-related sections through verified_entries and evaluates normalized posting text locally. A provider interface isolates Ollama from scoring. The profile suggestion and matching paths share one inference lock. Ollama uses loopback HTTP, a 2048-token context, strict JSON validation, at most two chat attempts within 32 seconds, and keep_alive zero. Accepted model output consists solely of validated indices into the supplied requirement list.
 
-The discovered job stores a nullable score, an input signature and a deferred JSON analysis. Verified evidence edits and listing changes invalidate cached results in SQLite. An immediate transaction rechecks the input signature before saving, so a concurrent edit cannot publish stale evidence. Analysis uses no scheduler or background model process.
+The discovered job stores a nullable score, an input signature and a deferred JSON analysis. Verified evidence edits and listing changes invalidate cached results in SQLite. An immediate transaction rechecks the input signature before saving, so a concurrent edit cannot publish stale evidence. The same analysis service serves dashboard actions and scheduled runs.
 
 ## Document generation
 
@@ -69,4 +69,10 @@ Discovery assigns positive priority to listings with software-role evidence, zer
 
 Calendar uses a separate Desktop OAuth token store and the official Google Calendar client. Local plans carry a revision. A Confirm request binds that revision to the exact event change and checks conflicts in the target calendar. A stable event ID, private ownership marker and ETags protect against duplicate inserts and concurrent changes. Gmail scheduling evidence is extracted only for reviewed local planning. Preparation notes stay local.
 
-Telegram is an opt-in asynchronous long-poll task in the existing FastAPI process. A protected token file supplies credentials. Private chat and sender IDs must both match the configured owner. The command allowlist provides read-only summaries. A persisted offset and delivery table deduplicate event notifications and command replies. The sender records dispatch before calling Telegram and treats interrupted delivery as uncertain. The polling loop dispatches integration notifications and leaves autonomous workflow scheduling to a later phase.
+Telegram is an opt-in asynchronous long-poll task in the existing FastAPI process. A protected token file supplies credentials. Private chat and sender IDs must both match the configured owner. The command allowlist provides read-only summaries. A persisted offset and delivery table deduplicate event notifications and command replies. The sender records dispatch before calling Telegram and treats interrupted delivery as uncertain. The polling loop dispatches integration notifications and delegates collection to enabled agent schedules in scheduled modes.
+
+## Agent orchestration
+
+One asynchronous executor in the FastAPI lifespan owns a workspace file lock. SQLite stores the owner policy, per-task clocks and execution journal. An event wakes the executor for owner commands or the next deadline. Claims and control changes use immediate transactions. A second backend cannot recover or execute another process’s active work. Queued work survives restart. Interrupted runs retain counts and scheduled work becomes eligible again. Missed intervals coalesce and independent integrations retain their own access permissions.
+
+An allowlist calls discovery, matching, document generation, recruiter inbox synchronization, Calendar reads and Telegram collection. The worker has no action for approving a package, sending Gmail, submitting an application or publishing a calendar change. Existing locks serialize inference and PDF rendering. Each application is assembled in one transaction after rechecking the shortlist, evidence, source revision, daily budget and selected versions. An immutable application history event accounts for the daily quota. Partial renders can be reused on retry. Package creation and the prepared counter commit together.

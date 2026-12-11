@@ -7,7 +7,7 @@ export const modules = [
   {path:"/profile", title:"My profile", icon:Contact, group:"Workspace", phase:2, detail:"Manage your verified experience, preferences and application answers."},
   {path:"/inbox", title:"Inbox", icon:Inbox, group:"Communications", phase:7, detail:"Review recruitment messages, prepare replies and approve email sends."},
   {path:"/interviews", title:"Interviews", icon:CalendarDays, group:"Communications", phase:8, detail:"Review interview plans, recruiter invitations and technical test deadlines."},
-  {path:"/agent", title:"AI agent", icon:Bot, group:"System", phase:4, detail:"Monitor the local matching model and inference activity."},
+  {path:"/agent", title:"AI agent", icon:Bot, group:"System", phase:9, detail:"Manage automation schedules, review workflow runs and monitor local inference."},
   {path:"/activity", title:"Activity logs", icon:Activity, group:"System", phase:1, detail:"A chronological journal of workspace events."},
   {path:"/settings", title:"Settings & integrations", icon:SlidersHorizontal, group:"System", phase:7, detail:"Manage Gmail, Google Calendar and Telegram."}
 ]

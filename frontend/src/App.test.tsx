@@ -7,7 +7,7 @@ import App from "./App"
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 function mount(ready: boolean) {
   vi.stubGlobal("WebSocket", class {close() {}})
-  vi.stubGlobal("fetch", async (url:string) => url.includes("/profile/discovery") ? Response.json({detail:"Locked"},{status:401}) : Response.json(url.includes("health")
+  vi.stubGlobal("fetch", async (url:string) => (url.includes("/profile/discovery") || url.endsWith("/profile/agent")) ? Response.json({detail:"Locked"},{status:401}) : Response.json(url.includes("health")
     ? {status:"ready",database:"connected",revision:"0001_workspace"} : [],
     {status:ready ? 200 : 503}))
   const client = new QueryClient({defaultOptions:{queries:{retryDelay:1}}})

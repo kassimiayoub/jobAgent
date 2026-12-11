@@ -10,6 +10,7 @@ import time
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.agent.models import Control
 from app.applications.workflow import write
 from app.database import Activity
 from app.discovery.models import Job
@@ -110,7 +111,7 @@ class TelegramWorker:
                 floor = key + 1
             cursor.offset = floor
 
-    def collect(self, cfg):
+    def collect(self, cfg, scope=None):
         now = int(time.time())
         try:
             gmail_owner = self.state.gmail.status()["account"]
@@ -119,7 +120,7 @@ class TelegramWorker:
         with write(self.engine) as db:
             cursor = self.cursor(db, cfg.owner)
             for key, message in notification_events(
-                db, cfg, cursor, now, gmail_owner, self.state.match_error
+                db, cfg, cursor, now, gmail_owner, self.state.match_error, scope
             ):
                 queue(db, cfg.owner, key, message, now)
 
@@ -175,7 +176,11 @@ class TelegramWorker:
     async def cycle(self, cfg):
         if time.time() < self.retry_at:
             return
-        self.collect(cfg)
+        with Session(self.engine) as db:
+            control = db.get(Control, 1)
+            scheduled = control and control.state != "disabled" and control.policy["mode"] != "manual"
+        if not scheduled:
+            self.collect(cfg)
         await self.flush(cfg)
         if time.time() < self.retry_at:
             return

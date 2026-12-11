@@ -56,7 +56,29 @@ def taken(owner, key):
     return exists().where(Delivery.owner == owner, Delivery.key == key)
 
 
-def notification_events(db, cfg, cursor, now, gmail_owner, match_error):
+def reminder_events(db, cfg, now):
+    result = []
+    if "reminders" in cfg.notifications:
+        key = literal("reminder:") + cast(Interview.id, String) + literal(":") + cast(Interview.starts, String)
+        plans = db.scalars(select(Interview).where(
+            Interview.state.in_(["synced", "draft", "external", "pending"]),
+            Interview.starts.between(now, now + 24 * 3600), ~taken(cfg.owner, key),
+        ).order_by(Interview.starts).limit(12))
+        for row in plans:
+            item = row.details
+            label = "Technical test deadline" if item["kind"] == "technical_test" else "Upcoming interview"
+            if row.state in ("draft", "pending"):
+                label += " (local plan)"
+            when = interview_when(row)
+            context = " · ".join(filter(None, (clean(item["company"]), clean(item["position"]))))
+            result.append((f"reminder:{row.id}:{row.starts}", f"{label}\n{context}\n{when}\nReview: {LOCAL}/interviews"))
+
+    return result
+
+
+def notification_events(db, cfg, cursor, now, gmail_owner, match_error, scope=None):
+    if scope == "reminders":
+        return reminder_events(db, cfg, now)
     settings = set(cfg.notifications)
     scans = dict(cursor.scans)
     result = []
@@ -112,27 +134,12 @@ def notification_events(db, cfg, cursor, now, gmail_owner, match_error):
         context = opportunity(job) if job else "Application association needs review"
         result.append((f"{prefix}:{message.id}", f"{label}\n{context}\nReview locally: {LOCAL}{path}"))
 
-    if "reminders" in settings:
-        key = literal("reminder:") + cast(Interview.id, String) + literal(":") + cast(Interview.starts, String)
-        plans = db.scalars(select(Interview).where(
-            Interview.state.in_(["synced", "draft", "external", "pending"]),
-            Interview.starts.between(now, now + 24 * 3600), ~taken(cfg.owner, key),
-        ).order_by(Interview.starts).limit(12))
-        for row in plans:
-            item = row.details
-            label = "Technical test deadline" if item["kind"] == "technical_test" else "Upcoming interview"
-            if row.state in ("draft", "pending"):
-                label += " (local plan)"
-            when = interview_when(row)
-            context = " · ".join(filter(None, (clean(item["company"]), clean(item["position"]))))
-            result.append((f"reminder:{row.id}:{row.starts}", f"{label}\n{context}\n{when}\nReview: {LOCAL}/interviews"))
-
     activity = db.scalars(select(Activity).where(Activity.id > scans["activity"]).order_by(Activity.id).limit(35))
     for item in activity:
         scans["activity"] = item.id
         if "errors" not in settings:
             continue
-        if item.message in {"Discovery search failed", "Discovery search interrupted"}:
+        if item.message in {"Discovery search failed", "Discovery search interrupted", "Agent workflow failed"}:
             result.append((f"error:{item.id}", f"{item.message}\nCheck the activity log: {LOCAL}/activity"))
         elif item.message.startswith("Discovery source ") and item.message.endswith(" failed"):
             source = item.message.removeprefix("Discovery source ").removesuffix(" failed")
@@ -143,6 +150,8 @@ def notification_events(db, cfg, cursor, now, gmail_owner, match_error):
         mailbox = db.get(Mailbox, gmail_owner)
         if mailbox and mailbox.error:
             result.append((f"gmail:{now // 86400}", f"Gmail synchronization reported an error. Check {LOCAL}/inbox"))
+    if scope is None:
+        result.extend(reminder_events(db, cfg, now))
     cursor.scans = scans
     return result
 

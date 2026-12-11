@@ -1,9 +1,9 @@
 # Project progress
 
-Phase 8 Google Calendar and the Telegram integration portion of Phase 9 are implemented and verified with mocked accounts. Phase 7 Gmail integration is implemented and tested with synthetic mailboxes. Phases 1 and 2 provide the local dashboard and verified profile, including reviewable Markdown, PDF and GitHub imports.
+Phase 9 orchestration is complete. Google Calendar, Gmail and Telegram remain verified with mocked accounts. Phase 7 Gmail integration is implemented and tested with synthetic mailboxes. Phases 1 and 2 provide the local dashboard and verified profile, including reviewable Markdown, PDF and GitHub imports.
 
 - Discovery supports saved French and English searches, keyword/location combinations, bounded public employer feeds, cooldowns, per-source counts and manual URL import. See [README.md](README.md#internship-discovery) for source decisions and operating limits.
-- The workspace schema is at `0013_telegram`. The private pre-upgrade workspace backup is under `data/backups/`. The migration preserved existing records.
+- The workspace schema is at `0014_agent`. The private pre-upgrade workspace backup is under `data/backups/`. The migration preserved existing records.
 - Verification covered mocked providers and cooldown recovery, live public employer feeds and a disposable browser workspace. Run `./scripts/check` for the automated suite.
 - Matching provides deterministic evidence coverage, optional shortlisted Ollama highlights, cached results, score sorting and live agent status. A real synthetic inference verified structured output and unloading.
 - CV Studio renders verified English and French PDFs with RenderCV, prepares editable text drafts, and stores protected document versions. Synthetic PDFs passed extraction and one-page layout checks.
@@ -15,4 +15,6 @@ Phase 8 Google Calendar and the Telegram integration portion of Phase 9 are impl
 - Quality Batch 3 added recruiter PDF and private package exports, freshness and readiness indicators, version suggestions, previews, and approval-bound letter PDFs. The migration preserved existing records and document bytes. The stored Devoteam posting was checked read-only against the existing verified profile and version suggestions.
 - Calendar supports separate scoped OAuth, owned calendar selection, Gmail scheduling evidence, conflict checks, local interview plans, confirmed event operations and a synchronized agenda. Live Calendar authorization remains pending.
 - Telegram supports opt-in private-chat polling, allowlisted read-only commands, configurable notifications, loopback review links and persistent delivery deduplication. Live bot setup remains pending.
-- Autonomous orchestration is next. Use [ROADMAP.md](ROADMAP.md) and [AGENTS.md](AGENTS.md) when work resumes.
+- Phase 9 adds an opt-in, single-executor scheduler and an AI Agent control center. Assisted mode shortlists evidence-backed opportunities. Autonomous preparation creates versioned documents and stops at owner review. Search sources and locations come from selected saved searches.
+- The complete synthetic discovery-to-review workflow passed, including duplicate handling, limits, dry run, cooldown cancellation, restart recovery, integration failures and notification deduplication. Final verification passed 86 backend and 16 frontend tests, lint, TypeScript, production build and Alembic schema comparison. The pre-migration backup and preservation check covered existing rows and document bytes.
+- Live account verification and comprehensive owner testing remain pending. Phase 10 deployment remains open.

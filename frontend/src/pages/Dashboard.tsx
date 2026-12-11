@@ -1,3 +1,4 @@
+import { agentStatus } from "./AgentControl"
 import { calendar, interviewTime, type Interview } from "@/pages/Interviews"
 import { profileRequest } from "@/lib/profile"
 import { application, type ApplicationStats } from "@/lib/applications"
@@ -26,6 +27,7 @@ export function Dashboard({entries, loading, error}: {entries:Entry[], loading:b
   const tracking=useQuery({queryKey:["applications","stats"],queryFn:()=>application<ApplicationStats>("/stats"),retry:false,gcTime:0})
   const mailbox=useQuery({queryKey:["gmail","stats"],queryFn:async ():Promise<{confirmed:number|null}>=>(await profileRequest("/gmail/stats")).json(),retry:false,gcTime:0})
   const interviews = useQuery({queryKey:["calendar","upcoming"],queryFn:()=>calendar<Interview[]>("/interviews?upcoming=true"),retry:false,gcTime:0})
+  const agent=useQuery({queryKey:["automation"],queryFn:agentStatus,retry:false,gcTime:0,refetchInterval:15000})
   const counts=tracking.data
   const current=stats.isSuccess ? stats.data : undefined
   return <>
@@ -42,6 +44,7 @@ export function Dashboard({entries, loading, error}: {entries:Entry[], loading:b
       <p>Confirmed recruiter emails · {mailbox.data?.confirmed ?? "—"}</p><Link to="/applications">Open application tracker ↗</Link>
     </Card></div>
     <div className="columns"><Card className="panel"><header><div><h2>Workspace activity</h2><p>Live service events</p></div><Link to="/activity">View logs ↗</Link></header>
+      {agent.data && <p><Link to="/agent">Agent {agent.data.state}</Link> · {agent.data.totals.analyzed} analyzed · {agent.data.totals.prepared} packages prepared</p>}
       {error ? <p role="alert">Activity could not be loaded.</p> : loading ? <p>Loading activity…</p> : entries.length ? <EventList entries={entries}/> : <p>No activity recorded.</p>}
     </Card><Card className="panel"><header><h2>Upcoming interviews</h2><CalendarDays size={19}/></header>{interviews.data?.length ? <ul className="events">{interviews.data.map((row) => (
       <li key={row.id}><Link to="/interviews">{[row.company, row.position].filter(Boolean).join(" · ")} · {interviewTime(row)}{row.state === "draft" && " · Local plan"}</Link></li>

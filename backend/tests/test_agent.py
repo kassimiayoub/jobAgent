@@ -1,0 +1,165 @@
+import asyncio
+import time
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.agent.models import Clock, Run
+from app.applications.models import Application
+from app.documents.models import Document
+from app.discovery.models import SourceLimit
+from test_discovery import ROW
+from test_profile import authorize, client, directory, local, save
+
+BASE = "/api/profile/agent"
+DISC = "/api/profile/discovery"
+
+
+def status(c):
+    return c.get(BASE).raise_for_status().json()
+
+
+def configure(c, **fields):
+    c.post(BASE + "/policy", json=status(c)["policy"] | fields).raise_for_status()
+
+
+def control(c, action):
+    return c.post(BASE + "/control/" + action, json={}).raise_for_status()
+
+
+def launch(c, task, dry=False):
+    return c.post(BASE + "/run", json={"task": task, "dry": dry}).raise_for_status().json()["id"]
+
+
+def wait(c, key, active=False):
+    end = time.monotonic() + 30
+    while time.monotonic() < end:
+        row = next(r for r in status(c)["history"] if r["id"] == key)
+        if (row["status"] == "running" if active else row["ended"]):
+            return row
+        time.sleep(.03)
+    raise AssertionError("Workflow did not reach the expected state")
+
+
+def preset(c):
+    return c.post(DISC + "/presets", json={"name": "Synthetic", "config": {
+        "sources": ["arbeitnow"], "keyword": "Stage PFE", "location": "Morocco",
+    }}).raise_for_status().json()["id"]
+
+
+def test_review_workflow(client, monkeypatch):
+    c = client
+    monkeypatch.setenv("JOBAGENT_MATCH_PROVIDER", "rules")
+    save(c, "name", "Synthetic Candidate")
+    save(c, "skill", "Python")
+    configure(c, mode="autonomous", presets=[preset(c)], minimum_score=1, language="en",
+              analysis_limit=1, daily_packages=1)
+    calls = []
+    async def fetch(*args):
+        calls.append(1)
+        data = ROW | {"plain": "Required: Python."}
+        return {"rows": [data, data, data | {"id": "other", "job_url": "https://example.org/other",
+                                             "title": data["title"] + " II"}]}
+    c.app.state.discovery.fetch = fetch
+    assert c.post(BASE + "/run", json={}).status_code == 409
+    preview = wait(c, launch(c, "workflow", True))
+    assert preview["counts"] == {"planned_searches": 1} and not calls
+    control(c, "start")
+    run = wait(c, launch(c, "workflow"))
+    assert run["status"] == "completed", run
+    assert run["counts"] == {"discovered": 2, "analyzed": 1, "prepared": 1}
+    assert calls == [1]
+    wait(c, launch(c, "analysis"))
+    assert wait(c, launch(c, "preparation"))["counts"] == {}
+    with Session(c.app.state.engine) as db:
+        app = db.scalars(select(Application)).one()
+        assert app.status == "awaiting_approval" and app.approval is None and app.submitted is None
+        assert app.review_digest and app.cv_id and app.letter_id and app.email_id
+        assert db.scalar(select(func.count(Document.id))) == 3
+    assert status(c)["totals"]["prepared"] == status(c)["pending"] == 1
+
+
+def test_scheduler_controls_and_cooldown(client):
+    c = client
+    configure(c, mode="assisted", presets=[preset(c)])
+    with Session(c.app.state.engine) as db, db.begin():
+        db.add(SourceLimit(source="arbeitnow", available=time.time()+600))
+        db.get(Clock, "discovery").due = 0
+    async def forbidden(*args):
+        raise AssertionError("source called during cooldown")
+    c.app.state.discovery.fetch = forbidden
+    control(c, "start")
+    run = status(c)["history"][0]
+    wait(c, run["id"], active=True)
+    assert c.post(BASE + "/run", json={}).status_code == 409
+    control(c, "pause")
+    assert wait(c, run["id"])["status"] == "cancelled"
+    assert c.get(DISC + "/searches").json()[0]["status"] == "cancelled"
+    control(c, "resume")
+    assert c.post(BASE + "/run", json={"task": "preparation"}).status_code == 409
+    key = launch(c, "discovery")
+    control(c, "cancel")
+    assert wait(c, key)["status"] == "cancelled"
+
+
+def test_recovery_and_failed_integration(directory, monkeypatch):
+    with local(directory) as c:
+        authorize(c, directory)
+        configure(c, mode="assisted", enabled_tasks=["gmail"])
+        control(c, "start")
+        assert "disconnected" in wait(c, launch(c, "gmail"))["detail"]
+        with Session(c.app.state.engine) as db, db.begin():
+            db.add(Run(task="gmail", status="running", step="gmail", started=1, dry=False,
+                       scheduled=True, cancel=False, detail="", counts={}))
+    with local(directory) as c:
+        authorize(c, directory)
+        assert status(c)["history"][0]["status"] == "interrupted"
+        monkeypatch.setattr(c.app.state.gmail, "status", lambda: {"account":"synthetic"})
+        with Session(c.app.state.engine) as db, db.begin():
+            db.get(Clock, "gmail").due = 0
+        control(c, "start")
+        row = status(c)["history"][0]
+        failed = wait(c, row["id"])
+        assert failed["status"] == "failed" and "synthetic" not in failed["detail"]
+        clock = next(s for s in status(c)["schedules"] if s["task"] == "gmail")
+        assert clock["retries"] == 1 and clock["due"] > time.time()
+
+
+def test_sync_and_scheduled_notification_boundaries(client, monkeypatch):
+    from app.agent.workflow import calendar, gmail
+    from app.applications.workflow import write
+    from app.calendar.models import Interview
+    from app.discovery.service import event
+    from app.telegram.models import Delivery
+    from app.telegram.worker import Config
+
+    c = client
+    worker = c.app.state.telegram
+    cfg = Config("synthetic-token", 100, True, 80, ("errors", "reminders"))
+    with write(worker.engine) as db:
+        worker.cursor(db, cfg.owner)
+        event(db, "Agent workflow failed")
+        db.add(Interview(uid="synthetic", revision=1, starts=int(time.time())+900, state="draft",
+                         details={"kind":"technical_test","company":"Example","position":"Intern","timezone":"UTC"}))
+    monkeypatch.setattr(worker, "config", lambda: cfg)
+    async def fake_call(*args, **kwargs):
+        return []
+    monkeypatch.setattr(worker.bot, "call", fake_call)
+    calls = []
+    for name, adapter, result in (("gmail", gmail, {"added": 2}), ("calendar", calendar, {"updated": 1})):
+        monkeypatch.setattr(adapter, "status", lambda _: {"account":"synthetic","calendar_id":"test"})
+        def sync(_, name=name, result=result):
+            calls.append(name)
+            return result
+        monkeypatch.setattr(adapter, "sync", sync)
+    configure(c, mode="assisted", enabled_tasks=["gmail","calendar","notifications","reminders"])
+    control(c, "start")
+    assert wait(c, launch(c, "workflow", True))["status"] == "completed"
+    assert not calls
+    assert wait(c, launch(c, "workflow"))["counts"] == {"messages":2, "events":1}
+    assert calls == ["gmail","calendar"]
+    wait(c, launch(c, "reminders"))
+    wait(c, launch(c, "notifications"))
+    with Session(worker.engine) as db:
+        keys = list(db.scalars(select(Delivery.key)))
+    assert len(keys) == 2 and {k.split(":")[0] for k in keys} == {"error", "reminder"}

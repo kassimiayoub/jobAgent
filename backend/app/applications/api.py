@@ -89,7 +89,7 @@ def suggestions(db, job_id, language, revision):
     return result
 
 
-def seed(db, app, job, request):
+def seed(db, app, job, request, *, selected=None, language=None):
     options = Options(job_id=job.id)
     _, rows, document_revision = document_api.inputs(db, options)
     indexed = {r.id: r for r in rows}
@@ -103,9 +103,9 @@ def seed(db, app, job, request):
         or documents_by_kind.get("letter")
         or documents_by_kind.get("email")
     )
-    language = base.language if base else "en"
+    language = language or (base.language if base else "en")
     texts = {}
-    suggested = suggestions(db, job.id, language, document_revision)
+    suggested = selected if selected is not None else suggestions(db, job.id, language, document_revision)
     for field, kind in ATTACHMENTS.items():
         doc = suggested[field]
         setattr(app, field, doc.id if doc else None)
