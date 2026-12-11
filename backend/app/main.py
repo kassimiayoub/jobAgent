@@ -4,6 +4,8 @@ from threading import Lock
 from app.gmail.google import Google
 from app.calendar.google import CalendarGoogle
 from app.calendar.api import router as calendar_router
+from app.telegram.api import router as telegram_router
+from app.telegram.worker import TelegramWorker
 from app.gmail.api import router as gmail_router
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -62,11 +64,14 @@ def create_app(directory: Path | None = None) -> FastAPI:
         app.state.suggestion_lock = asyncio.Lock()
         app.state.browser_session = secrets.token_urlsafe(32)
         app.state.discovery = Discovery(app.state.engine)
+        app.state.telegram = TelegramWorker(app.state)
+        app.state.telegram.start()
         try:
             with Session(app.state.engine) as session, session.begin():
                 session.add(Activity(message="Workspace service started", created_at=datetime.now(UTC)))
             yield
         finally:
+            await app.state.telegram.stop()
             await app.state.discovery.stop()
             app.state.engine.dispose()
 
@@ -74,6 +79,7 @@ def create_app(directory: Path | None = None) -> FastAPI:
     app.include_router(router)
     app.include_router(gmail_router)
     app.include_router(calendar_router)
+    app.include_router(telegram_router)
     app.include_router(discovery_router)
     app.include_router(matching_router)
     app.include_router(document_router)
@@ -114,7 +120,7 @@ def create_app(directory: Path | None = None) -> FastAPI:
             with app.state.engine.connect() as connection:
                 revision = connection.scalar(text("SELECT version_num FROM alembic_version"))
                 connection.execute(select(Activity.id).limit(1))
-                if revision == "0012_calendar":
+                if revision == "0013_telegram":
                     return Health(status="ready", database="connected", revision=revision)
         except SQLAlchemyError:
             pass

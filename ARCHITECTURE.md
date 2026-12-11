@@ -64,3 +64,9 @@ A local outbox row binds its account, recipients, subject, body, reply context a
 ### Discovery and matching quality
 
 Discovery assigns positive priority to listings with software-role evidence, zero to listings needing review and negative priority to off-topic titles. Publication age is calculated separately from role relevance and the owner's decision. The matching parser keeps original excerpts from bilingual candidate and duties sections. Contribution and implementation fields provide stronger project evidence than technology lists. An analysis version participates in the cache signature, and migration `0009_matching_quality` refreshes discovery priorities and clears derived scores and analyses so existing jobs can be analyzed again.
+
+## Calendar and Telegram
+
+Calendar uses a separate Desktop OAuth token store and the official Google Calendar client. Local plans carry a revision. A Confirm request binds that revision to the exact event change and checks conflicts in the target calendar. A stable event ID, private ownership marker and ETags protect against duplicate inserts and concurrent changes. Gmail scheduling evidence is extracted only for reviewed local planning. Preparation notes stay local.
+
+Telegram is an opt-in asynchronous long-poll task in the existing FastAPI process. A protected token file supplies credentials. Private chat and sender IDs must both match the configured owner. The command allowlist provides read-only summaries. A persisted offset and delivery table deduplicate event notifications and command replies. The sender records dispatch before calling Telegram and treats interrupted delivery as uncertain. The polling loop dispatches integration notifications and leaves autonomous workflow scheduling to a later phase.

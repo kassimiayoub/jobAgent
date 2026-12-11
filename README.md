@@ -179,3 +179,17 @@ Unlock JobAgent and open **Settings & integrations → Google Calendar**. Connec
 In **Interviews**, create a local plan manually or use recruiter message evidence. **Extract more from Gmail** uses your existing Gmail read access and reads bounded message content on demand. Review the proposed dates and timezone before saving. **Confirm Calendar event** publishes the exact plan revision and checks conflicts on the selected calendar. Editing a local plan stages the change for a new confirmation. Only events created by JobAgent can be changed or cancelled from the dashboard. Other interview events are read-only agenda entries. JobAgent sends no attendee invitations and keeps preparation notes local.
 
 **Synchronize Calendar** reads the next 90 days, with a bounded scan. Google Calendar supplies the selected calendar’s reminders. A technical test deadline without an end time uses a one-minute marker. Live consent and real event operations await owner configuration. [Google Calendar event management](https://developers.google.com/workspace/calendar/api/guides/create-events)
+
+## Telegram bot setup
+
+1. Create a bot with **@BotFather**. Save its token in a local file, then install it into the private workspace. Use the configured workspace path if it differs from `data`.
+
+   ```sh
+   install -d -m 700 data/telegram
+   install -m 600 /path/to/private-token-file data/telegram/token
+   ```
+
+2. Open a private conversation with your bot and send `/start`. In **Settings & integrations → Telegram bot**, save your numeric personal chat ID. Leave polling disabled until you have verified the ID. If needed, read the private chat ID from a Bot API `getUpdates` response before enabling JobAgent polling. [Telegram Bot API](https://core.telegram.org/bots/api#getupdates)
+3. Select **Send test notification**. Then choose the notification categories and high-match threshold, enable polling and save. Use `/help` for the command list. JobAgent accepts commands only from the configured private chat and matching sender ID.
+
+Telegram sends short job, application, recruiter, reminder and error summaries. Review links point to the loopback dashboard and require your local unlock. The bot needs a running backend. Upcoming interview reminders cover the next 24 hours, and repeated source events are deduplicated. Telegram rate limits and connection failures before dispatch are retried up to three attempts. If delivery is uncertain, JobAgent preserves that outcome and avoids replay. Real bot authorization, polling and delivery await owner configuration.
