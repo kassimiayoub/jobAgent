@@ -1,6 +1,6 @@
 import hashlib
 from urllib.parse import urlsplit
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -17,6 +17,9 @@ from app.discovery.rules import (
     allowed,
     canonical_url,
     fold,
+    default_age,
+    freshness,
+    relevance_priority,
     preferences,
     safe_url,
 )
@@ -41,6 +44,9 @@ def brief(job):
             "match_score",
             "skills",
         )
+    } | {
+        "freshness": freshness(job.published),
+        "relevance": "relevant" if job.priority > 0 else "irrelevant" if job.priority < 0 else "uncertain",
     }
 
 
@@ -152,7 +158,7 @@ def manual_import(body: ManualListing, request: Request):
                 description=body.description,
                 original_description=body.description,
                 published=None,
-                priority=0,
+                priority=relevance_priority(title, body.description),
                 skills=[],
                 identity=hashlib.sha256(identity.encode()).hexdigest(),
                 external_id=None,
@@ -220,13 +226,18 @@ def history(request: Request, page: int = Query(1, ge=1)):
 @router.get("/stats")
 def stats(request: Request):
     with Session(request.app.state.engine) as db:
+        age = default_age()
+        cutoff = datetime.now(UTC).date() - timedelta(days=age)
+        available = Job.state != "dismissed"
+        recent = Job.published >= cutoff
         return {
             "total": db.scalar(select(func.count(Job.id))),
             "relevant": db.scalar(
-                select(func.count(Job.id)).where(
-                    Job.priority > 0, Job.state != "dismissed"
-                )
+                select(func.count(Job.id)).where(available, Job.priority > 0, *([recent] if age else []))
             ),
+            "irrelevant": db.scalar(select(func.count(Job.id)).where(Job.priority < 0)),
+            "unanalyzed": db.scalar(select(func.count(Job.id)).where(Job.match_score.is_(None))),
+            "stale": db.scalar(select(func.count(Job.id)).where(Job.published < cutoff)) if age else 0,
             "searches": db.scalar(select(func.count(Search.id))),
             "recent": [
                 brief(j)
@@ -246,6 +257,7 @@ def jobs(
     q: str = Query("", max_length=150),
     location: str = Query("", max_length=150),
     state: Literal["all", "discovered", "shortlisted", "dismissed"] = "all",
+    relevance: Literal["all", "relevant", "irrelevant", "uncertain"] = "all",
     sort: Literal["match_score", "priority", "published", "company", "recent"] = "priority",
     page: int = Query(1, ge=1),
     size: int = Query(15, ge=1, le=50),
@@ -262,6 +274,8 @@ def jobs(
         stmt = stmt.where(Job.location.icontains(location, autoescape=True))
     if state != "all":
         stmt = stmt.where(Job.state == state)
+    if relevance != "all":
+        stmt = stmt.where({"relevant": Job.priority > 0, "irrelevant": Job.priority < 0, "uncertain": Job.priority == 0}[relevance])
     order = {
         "priority": Job.priority.desc(),
         "match_score": Job.match_score.desc(),

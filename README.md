@@ -121,6 +121,12 @@ Ollama selects highlights from extracted requirements using a bounded subset of 
 
 Results persist in SQLite. Analyze reuses the saved result when its inputs match. Relevant verified edits and listing changes invalidate prior evidence. Model or provider configuration changes take effect on the next analysis. A synthetic Fedora inference measured 3.01 seconds and a sampled Ollama service cgroup peak of 1105 MiB from a 330 MiB baseline. The model was absent from the running-model list one second later. Memory includes service cache and varies with input and model.
 
+### Discovery and matching quality
+
+New searches default to a 30-day publication window. Change **Maximum age in days** per search or set `JOBAGENT_DISCOVERY_DAYS` as the workspace default. Use 0 to include any age. Older saved listings remain accessible and are marked potentially stale. Overview counts recent, non-dismissed software opportunities separately from total discoveries, off-topic listings and jobs without a current match score. Missing publication dates are excluded from the recent count while the age window is enabled.
+
+Matching scores describe coverage of comparable, verified evidence. Review supporting excerpts, unknowns and eligibility concerns alongside the score. Employer background and optional tools do not affect the score. Project ranking emphasizes verified individual work relevant to the role. Select **Analyze job** to refresh a listing after a matching update. Ollama can highlight supported excerpts for shortlisted listings, and those highlights leave the rule-based score unchanged.
+
 ## Phase 5 CV Studio
 
 Unlock **My profile**, then open **CV Studio** or select **Generate CV** in an internship’s details. Choose a master document or an internship, English or French, and the standard or compact Engineering Resumes template. Select **Prepare draft** to review and reorder the selected verified entries. To change fact wording, edit the verified entry in My profile and prepare a fresh draft. Language selection localizes labels and letter templates. Verified fact text retains its original wording.

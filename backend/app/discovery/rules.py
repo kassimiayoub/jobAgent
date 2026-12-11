@@ -41,6 +41,13 @@ def allowed():
     ]
 
 
+def default_age():
+    try:
+        return max(0, min(365, int(os.getenv("JOBAGENT_DISCOVERY_DAYS", "30"))))
+    except ValueError:
+        return 30
+
+
 Short = Annotated[str, StringConstraints(strip_whitespace=True, max_length=150)]
 
 
@@ -51,7 +58,7 @@ class Config(BaseModel):
     keywords: list[Short] | None = Field(None, min_length=1, max_length=10)
     locations: list[Short] | None = Field(None, min_length=1, max_length=8)
     kind: Literal["internship", "pfe", "apprenticeship"] = "internship"
-    days: int = Field(30, ge=0, le=365)
+    days: int = Field(default_factory=default_age, ge=0, le=365)
     months: int = Field(0, ge=0, le=36)
     skill: Short = ""
     limit: int = Field(5, ge=1, le=10)
@@ -108,7 +115,7 @@ def preferences(db):
         )
 
     skills = values({"skill", "programming", "framework"})
-    locations = values({"destination"})
+    locations = destination_list(r.value for r in records if r.section == "destination")
     prefs = fold(" ".join(values({"preference"})))
     keyword = next((k for k in KEYWORDS if fold(k) in prefs), None)
     if not keyword:
@@ -148,29 +155,20 @@ def preferences(db):
         ("Stage développement logiciel", "Software Engineer Intern"),
     )
     terms = list(dict.fromkeys([keyword, *pair]))
-    places = [
-        "Morocco",
-        *[
-            loc
-            for loc in locations
-            if fold(loc) not in {"maroc", "morocco", "france", "remote"}
-        ][:5],
-        "France",
-        "Remote",
-    ]
+    places = locations or ["Morocco", "France", "Remote"]
+    places = sorted(places, key=lambda place: not location_matches("Morocco", place))
     config = Config(
         keywords=terms,
         locations=places[:8],
         sources=["inetum", "alten", "nuitee", "scaleway"],
-        days=0,
         keyword=keyword,
-        location="Morocco",
+        location=places[0],
         months=min(36, int(match[1])) if match else 0,
     )
     return (
         config,
         skills,
-        list(dict.fromkeys(locations + ["Morocco", "France", "Remote"])),
+        places,
     )
 
 
@@ -199,12 +197,106 @@ def word(term, text):
     return re.search(r"(?<!\w)" + re.escape(fold(term)) + r"(?!\w)", text) is not None
 
 
+COUNTRIES = {
+    "Morocco": {"maroc", "morocco", "ma"},
+    "France": {"france", "fr"},
+}
+CITIES = {
+    "Morocco": "casablanca rabat marrakech tanger tangier agadir fes oujda meknes kenitra tetouan sale".split(),
+    "France": "paris lyon lille bordeaux toulouse nantes marseille rennes grenoble montpellier nice strasbourg".split(),
+}
+REMOTE = {"remote", "teletravail", "a distance", "full remote", "100% remote"}
+
+
+def destination_list(values):
+    places = {}
+    for value in values:
+        groups = re.split(r"[;/|\n]+|\s+(?:et|and|ou|or)\s+", value, flags=re.I)
+        for item in (part for group in groups for part in split_location_group(group)):
+            item = item.strip(" -•")
+            key = fold(item)
+            if not key or len(item) > 150:
+                continue
+            country = next((name for name, aliases in COUNTRIES.items() if key in aliases), None)
+            label = country or ("Remote" if key in REMOTE else item)
+            places.setdefault(fold(label), label)
+    return list(places.values())
+
+
+def split_location_group(group):
+    parts = [part.strip() for part in group.split(",")]
+    if len(parts) == 2 and any(
+        fold(parts[0]) in cities and fold(parts[1]) in COUNTRIES[country]
+        for country, cities in CITIES.items()
+    ):
+        return [parts[0]]
+    return parts
+
+
+def location_matches(preference, location, remote=False):
+    place, actual = fold(preference), fold(location)
+    if place in REMOTE:
+        return remote or actual in REMOTE or any(word(label, actual) for label in ("full remote", "fully remote", "100% remote"))
+    parts = set(re.split(r"[,()/]", actual))
+    for country, aliases in COUNTRIES.items():
+        if place in aliases:
+            countries = {part.strip() for part in parts}
+            if countries & aliases:
+                return True
+            if countries & set.union(*(v for k, v in COUNTRIES.items() if k != country)):
+                return False
+            return any(word(city, actual) for city in CITIES[country])
+    return bool(place and word(place, actual))
+
+
+SOFTWARE = re.compile(
+    r"\b(?:software|logiciels?|backend|back.end|frontend|front.end|full.stack|devops|"
+    r"developpeu(?:r|se)s?|developpement (?:web|informatique|logiciel|d.applications?)|"
+    r"web (?:developer|development|engineering)|programming|programmation|genie logiciel|"
+    r"cybersecurite|cybersecurity|data (?:engineer|science)|machine learning|"
+    r"intelligence artificielle|ingenierie informatique|informatique|servicenow)\b"
+)
+NON_SOFTWARE = re.compile(
+    r"\b(?:comptab\w*|accounting|accountant|paie|payroll|audit financier|"
+    r"controle de gestion|finance|ressources humaines|human resources|recrutement|"
+    r"business development|content marketing|communication|juridique|sales)\b"
+)
+DUTIES = re.compile(
+    r"\b(?:develop(?:per|ing)?|implement(?:er|ing)?|concevoir|programmer|build|design|"
+    r"maintain|ecrire|creer)\b.{0,65}\b(?:api|application[s]?|logiciel[s]?|software|"
+    r"fonctionnalite[s]?|web|code|pipeline[s]?)\b"
+)
+
+
+def relevance_priority(title, description):
+    """Positive values are software role evidence. Zero needs review, minus one is off-topic."""
+    role = fold(title)
+    if SOFTWARE.search(role):
+        return 4 + 2 * bool(re.search(r"\bpfe\b|fin d.etudes|final.year", role + " " + fold(description)))
+    if NON_SOFTWARE.search(role):
+        return -1
+    text = fold(description)
+    # For a generic title, look for work performed by the intern instead of technology branding.
+    if DUTIES.search(text):
+        return 2
+    return 0
+
+
+def freshness(published):
+    if published is None:
+        return "unknown"
+    days = default_age()
+    return "stale" if days and published < datetime.now(UTC).date() - timedelta(days=days) else "recent"
+
+
 def normalize(row, config, skills):
     title, company, location = [
         " ".join(str(row.get(k) or "").split())
         for k in ("title", "company", "location")
     ]
     url = safe_url(row.get("job_url_direct")) or safe_url(row.get("job_url"))
+    if not location and row.get("is_remote"):
+        location = "Remote"
     if not title or not company or not url:
         return None
     desc = row.get("plain") or ""
@@ -219,24 +311,7 @@ def normalize(row, config, skills):
         config.kind
     ]:
         return None
-    place = fold(config.location)
-    if place in {"remote", "teletravail"}:
-        if not row.get("is_remote"):
-            return None
-    elif (
-        place
-        and place not in fold(location)
-        and not (
-            place in {"maroc", "morocco"}
-            and re.search(
-                r"\b(maroc|morocco|casablanca|rabat|marrakech|tanger|tangier|agadir|fes|oujda)\b",
-                fold(location),
-            )
-            or place == "france"
-            and fold(location)
-            in {"paris", "lyon", "lille", "bordeaux", "toulouse", "nantes", "paris, fr"}
-        )
-    ):
+    if config.location and not location_matches(config.location, location, bool(row.get("is_remote"))):
         return None
     try:
         posted = date.fromisoformat(str(row.get("date_posted"))[:10])
@@ -256,17 +331,14 @@ def normalize(row, config, skills):
         for t in re.findall(r"[\w+#]+", fold(config.keyword))
         if t not in {"stage", "intern", "internship", "de", "en"}
     ]
-    if tokens and not any(t in corpus for t in tokens):
+    if tokens and not any(word(t, corpus) for t in tokens):
         return None
     if config.skill and not word(config.skill, corpus):
         return None
-    matches = [s for s in skills if word(s, corpus)]
-    software = bool(
-        re.search(
-            r"software|develop|developp|backend|full.stack|devops|informatique|logiciel|programming",
-            corpus,
-        )
-    )
+    from app.matching.rules import skill_key, technologies
+
+    terms = technologies(title + "\n" + desc, skills)
+    matches = [skill for skill in skills if skill_key(skill) in terms]
     canon = canonical_url(url)
     identity = hashlib.sha256(
         "\x1f".join(map(fold, (title, company, location))).encode()
@@ -283,7 +355,7 @@ def normalize(row, config, skills):
         identity=identity,
         description=desc,
         original_description=row.get("description") or "",
-        priority=2 * software + 2 * pfe + min(len(matches), 5),
+        priority=relevance_priority(title, desc),
         skills=matches,
     )
 

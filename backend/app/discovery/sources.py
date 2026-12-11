@@ -294,7 +294,7 @@ def fetch(source, cfg, client):
         row = job.model_dump(mode="json")
         row["job_type"] = " ".join(filter(None, [row["job_type"], row["listing_type"]]))
         row["plain"] = BeautifulSoup(row["description"] or "", "html.parser").get_text(
-            " ", strip=True
+            "\n", strip=True
         )
         if isinstance(job, DatedInternship):
             low, high = job.min_months, job.max_months

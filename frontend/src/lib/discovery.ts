@@ -29,13 +29,15 @@ export type Listing = {
   url: string
   source: string
   state: string
+  freshness: "recent" | "stale" | "unknown"
+  relevance: "relevant" | "irrelevant" | "uncertain"
   match_score?: number | null
   analysis?: Analysis | null
   priority: number
   skills: string[]
   description?: string
 }
-export type Stats = { total: number; relevant: number; searches: number; recent: Listing[] }
+export type Stats = { total: number; relevant: number; irrelevant: number; unanalyzed: number; stale: number; searches: number; recent: Listing[] }
 export type Run = {
   id: number
   started: string
@@ -73,6 +75,7 @@ export type Analysis = {
   matching: string[]
   missing: string[]
   requirements: string[]
+  supporting?: Record<string, string>
   unknown: string[]
   concerns: string[]
   evidence: string[]

@@ -51,7 +51,7 @@ export function JobDetails({ id }: { id: string }) {
         {job.company} · {job.location} · {job.source} · {job.published ?? "Date unavailable"}
       </p>
       <p>Verified skills mentioned · {job.skills.join(", ") || "None found"}</p>
-      <p>Status · {job.state}</p>
+      <p>Status · {job.state} · Relevance {job.relevance}{job.freshness === "stale" && " · Potentially stale"}</p>
       <div className="profile-actions">
         {["shortlisted", "dismissed", "discovered"].map((s, i) => (
           <button
@@ -108,7 +108,13 @@ export function JobDetails({ id }: { id: string }) {
           ).map(([label, key]) => (
             <div key={key}>
               <b>{label}</b>
-              <p>{job.analysis?.[key].join(" · ") || "None identified"}</p>
+              {key === "requirements" && job.analysis?.supporting ? (
+                <ul className="events">
+                  {job.analysis.requirements.map((label) => (
+                    <li key={label}><div><strong>{label}</strong><p>{job.analysis?.supporting?.[label]}</p></div></li>
+                  ))}
+                </ul>
+              ) : <p>{job.analysis?.[key].join(" · ") || "None identified"}</p>}
             </div>
           ))}
         </section>
@@ -444,7 +450,7 @@ export function Discovery() {
   })
   const [page, setPage] = useState(1),
     [historyPage, setHistory] = useState(1)
-  const [filters, setFilters] = useState({ q: "", location: "", state: "all", sort: "priority" })
+  const [filters, setFilters] = useState({ q: "", location: "", state: "all", relevance: "all", sort: "priority" })
   const latest = useQuery({
     queryKey: ["discovery", "runs", 1],
     queryFn: () => discover<Run[]>("/searches?page=1"),
@@ -562,6 +568,15 @@ export function Discovery() {
             </select>
           </label>
           <label>
+            Relevance
+            <select value={filters.relevance} onChange={(e) => filter("relevance", e.target.value)}>
+              <option value="all">All opportunities</option>
+              <option value="relevant">Relevant</option>
+              <option value="uncertain">Needs review</option>
+              <option value="irrelevant">Irrelevant</option>
+            </select>
+          </label>
+          <label>
             Sort by
             <select value={filters.sort} onChange={(e) => filter("sort", e.target.value)}>
               {["priority", "match_score", "published", "company", "recent"].map((s) => (
@@ -596,9 +611,9 @@ export function Discovery() {
                     </td>
                     <td>{j.company}</td>
                     <td>{j.location}</td>
-                    <td>{j.published ?? "Unknown"}</td>
+                    <td>{j.published ?? "Unknown"}{j.freshness === "stale" && <small> · Potentially stale</small>}</td>
                     <td>{j.source}</td>
-                    <td>{j.state}</td>
+                    <td>{j.state}<small> · {j.relevance === "uncertain" ? "Needs relevance review" : j.relevance}</small></td>
                     <td>
                       {j.match_score == null ? "Unanalyzed" : j.match_score + "/100"}{" "}
                       <button

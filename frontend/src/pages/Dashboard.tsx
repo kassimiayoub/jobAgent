@@ -9,7 +9,7 @@ import type { Entry } from "@/lib/workspace"
 
 const metrics = [
   {name:"Discovered internships", icon:Compass, path:"/discovery"},
-  {name:"Relevant opportunities", icon:Sparkles, path:"/discovery"},
+  {name:"Recent relevant opportunities", icon:Sparkles, path:"/discovery"},
   {name:"Applications submitted", icon:Layers3, path:"/applications"},
   {name:"Scheduled interviews", icon:CalendarDays, path:"/interviews"}
 ]
@@ -34,7 +34,7 @@ export function Dashboard({entries, loading, error}: {entries:Entry[], loading:b
     <div className="columns"><Card className="panel"><header><div><h2>Recent opportunities</h2><p>Your latest internship discoveries</p></div><Link aria-label="Open discovery" to="/discovery"><ArrowUpRight/></Link></header>
       {current?.recent?.length ? <ul className="events">{current.recent.map(job=><li key={job.id}><Link to={"/jobs/"+job.id}>{job.title} · {job.company}</Link></li>)}</ul> :
       <div className="empty"><div className="radar"><Compass size={30}/></div><h3>{stats.isPending ? "Loading opportunities…" : current ? "No recent opportunities" : "Discovery statistics unavailable"}</h3><Link to={current?"/discovery":"/profile"}>{current?"Open internship discovery":"Open My profile to unlock discovery"}</Link></div>}
-      {current && <small>{current.searches} searches recorded</small>}
+      {current && <small>{current.searches} searches recorded · {current.unanalyzed} unanalyzed · {current.irrelevant} irrelevant · {current.stale} potentially stale</small>}
     </Card><Card className="panel"><header><div><h2>Application pipeline</h2><p>Application and response metrics</p></div><Layers3 size={19}/></header>
       <ul className="pipeline">{[{name:"Awaiting approval",icon:ListChecks},{name:"Recruiter responses",icon:Inbox},{name:"Response rate",icon:Percent}].map(({name,icon:Icon},i) => <li key={name}><Icon size={17}/>{name}<b>{[counts?.awaiting,counts?.responded,counts?.response_rate == null ? null : counts.response_rate+"%"][i] ?? "—"}</b></li>)}</ul>
       <p>Confirmed recruiter emails · {mailbox.data?.confirmed ?? "—"}</p><Link to="/applications">Open application tracker ↗</Link>

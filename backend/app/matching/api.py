@@ -6,7 +6,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 from app.discovery.models import Job
 from app.profile.store import verified_entries
-from app.matching.rules import evaluate
+from app.matching.rules import VERSION, evaluate
 from app.matching.provider import Provider
 
 router = APIRouter(prefix="/api/profile/discovery", tags=["Matching"])
@@ -33,7 +33,7 @@ def inputs(db, key, provider: Provider):
     )
     facts = [(r.section, r.value, r.fields) for r in records]
     data = [
-        "matching-v1",
+        VERSION,
         os.getenv("JOBAGENT_MATCH_PROVIDER", "ollama"),
         provider.model,
         type(provider).__name__,
@@ -79,9 +79,11 @@ async def analyze(key: int, request: Request, retry: bool = False):
             ):
                 return job.analysis
             result = evaluate(job, records)
+            description = job.description
             eligible = (
                 os.getenv("JOBAGENT_MATCH_PROVIDER", "ollama") == "ollama"
                 and job.state == "shortlisted"
+                and job.priority >= 0
                 and bool(
                     result["matching"] or result["projects"] or result["experience"]
                 )
@@ -92,14 +94,23 @@ async def analyze(key: int, request: Request, retry: bool = False):
             try:
                 if not await provider.available():
                     raise ValueError("model unavailable")
-                options = [s[:120] for s in result["requirements"][:20]]
+                options = [
+                    f"{label[:75]} — {excerpt[:99]}"
+                    for label, excerpt in result["supporting"].items()
+                    if not label.startswith("Location ·") and excerpt in description
+                ][:12]
+                if not options:
+                    raise ValueError("no grounded excerpts")
                 evidence = [
                     s[:120]
                     for s in (
                         result["matching"] + result["projects"] + result["experience"]
                     )[:8]
                 ]
-                result["highlights"] = await provider.select(options, evidence)
+                selection = await provider.select(options, evidence)
+                if not isinstance(selection, list) or not all(isinstance(item, str) and item in options for item in selection):
+                    raise ValueError("unsupported model selection")
+                result["highlights"] = list(dict.fromkeys(selection))[:4]
                 result.update(status="AI assisted", model=provider.model)
                 state.match_error = None
             except Exception as exc:
