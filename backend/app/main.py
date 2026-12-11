@@ -19,6 +19,8 @@ from app.profile.imports import PDF_LIMIT
 from app.profile.markdown import MARKDOWN_LIMIT
 from app.discovery.api import router as discovery_router
 from app.discovery.service import Discovery
+from app.matching.api import router as matching_router
+from app.matching.provider import Ollama
 from app.database import Activity, make_engine
 
 HOSTS = ["localhost", "127.0.0.1"]
@@ -43,6 +45,8 @@ def create_app(directory: Path | None = None) -> FastAPI:
         app.state.engine = make_engine(directory)
         app.state.profile_key = access_key(Path(app.state.engine.url.database).parent)
         app.state.import_lock = asyncio.Lock()
+        app.state.provider = Ollama()
+        app.state.match_job = app.state.match_error = None
         app.state.suggestion_lock = asyncio.Lock()
         app.state.browser_session = secrets.token_urlsafe(32)
         app.state.discovery = Discovery(app.state.engine)
@@ -57,6 +61,7 @@ def create_app(directory: Path | None = None) -> FastAPI:
     app = FastAPI(title="JobAgent", version="0.1.0", lifespan=lifespan)
     app.include_router(router)
     app.include_router(discovery_router)
+    app.include_router(matching_router)
     app.add_middleware(CORSMiddleware, allow_origins=ORIGINS, allow_methods=["GET"])
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=HOSTS)
 
@@ -93,7 +98,7 @@ def create_app(directory: Path | None = None) -> FastAPI:
             with app.state.engine.connect() as connection:
                 revision = connection.scalar(text("SELECT version_num FROM alembic_version"))
                 connection.execute(select(Activity.id).limit(1))
-                if revision == "0004_discovery_presets":
+                if revision == "0005_matching":
                     return Health(status="ready", database="connected", revision=revision)
         except SQLAlchemyError:
             pass

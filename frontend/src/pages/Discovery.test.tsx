@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from "vitest"
 import { cleanup, render, screen, fireEvent, waitFor } from "@testing-library/react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { MemoryRouter } from "react-router-dom"
-import { Discovery } from "./Discovery"
+import { Discovery, JobDetails } from "./Discovery"
 
 afterEach(() => {
   cleanup()
@@ -134,4 +134,45 @@ it("loads saved locations, queues a cooling source and saves an external link lo
     "/api/profile/discovery/jobs/manual",
     expect.objectContaining({ url: "https://example.org/role" }),
   ])
+})
+
+it("analyzes a job and displays the persisted rule-based evidence", async () => {
+  let analyzed = false
+  const analysis = {
+    score: 50,
+    basis: "4 of 8 weighted evidence points",
+    status: "Rules only",
+    eligibility: "Review flagged requirements",
+    matching: ["Python"],
+    missing: ["Docker"],
+    requirements: [],
+    projects: [],
+    experience: [],
+    unknown: [],
+    evidence: [],
+    apply: [],
+    skip: [],
+    adjustments: [],
+    highlights: [],
+  }
+  vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+    if (url.endsWith("/analyze") && options.method === "POST") analyzed = true
+    return Response.json({
+      id: 7,
+      title: "Example intern",
+      state: "discovered",
+      skills: [],
+      analysis: analyzed ? analysis : null,
+    })
+  })
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter>
+        <JobDetails id="7" />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+  fireEvent.click(await screen.findByRole("button", { name: "Analyze job" }))
+  expect(await screen.findByText("Match · 50/100")).toBeDefined()
+  expect(screen.getByText("Docker")).toBeDefined()
 })

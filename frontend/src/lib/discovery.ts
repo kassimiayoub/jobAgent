@@ -29,6 +29,8 @@ export type Listing = {
   url: string
   source: string
   state: string
+  match_score?: number | null
+  analysis?: Analysis | null
   priority: number
   skills: string[]
   description?: string
@@ -62,3 +64,22 @@ export async function discover<T>(path: string, body?: unknown): Promise<T> {
 
 export type Preset = { id: number; name: string; config: Filters }
 export type SourceStatus = { available: number; checked: number | null; error: string | null }
+
+export type Analysis = {
+  score: number
+  basis: string
+  status: string
+  eligibility: string
+  matching: string[]
+  missing: string[]
+  requirements: string[]
+  unknown: string[]
+  concerns: string[]
+  evidence: string[]
+  projects: string[]
+  experience: string[]
+  apply: string[]
+  skip: string[]
+  adjustments: string[]
+  highlights: string[]
+}

@@ -21,6 +21,9 @@ class Job(Base):
     description: Mapped[str] = mapped_column(Text, deferred=True)
     original_description: Mapped[str] = mapped_column(Text, deferred=True)
     skills: Mapped[list] = mapped_column(JSON)
+    match_score: Mapped[int | None]
+    match_key: Mapped[str | None]
+    analysis: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), deferred=True)
     priority: Mapped[int] = mapped_column(index=True)
     state: Mapped[str] = mapped_column(default="discovered", index=True)
 

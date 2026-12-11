@@ -23,8 +23,11 @@ def change(engine, message: str, revision: int | None = None):
         db.add(Activity(message=message, created_at=datetime.now(UTC)))
 
 
-def verified_entries(db: Session) -> list[Record]:
-    rows = db.scalars(select(Item).where(Item.verified.is_(True)).order_by(Item.id))
+def verified_entries(db: Session, sections: set[str] | None = None) -> list[Record]:
+    query = select(Item).where(Item.verified.is_(True))
+    if sections is not None:
+        query = query.where(Item.section.in_(sections))
+    rows = db.scalars(query.order_by(Item.id))
     return [Record.model_validate(row, from_attributes=True) for row in rows]
 
 

@@ -66,6 +66,50 @@ export function JobDetails({ id }: { id: string }) {
         </a>
       </div>
       {action.error && <Failure error={action.error} />}
+      <button
+        disabled={action.isPending}
+        onClick={() =>
+          action.mutate({
+            path:
+              "/jobs/" + id + "/analyze" + (job.analysis?.status === "Fallback" ? "?retry=true" : ""),
+            body: {},
+          })
+        }
+      >
+        {action.isPending
+          ? "Working…"
+          : job.analysis?.status === "Fallback"
+            ? "Retry analysis"
+            : "Analyze job"}
+      </button>
+      {job.analysis && (
+        <section>
+          <h3>Match · {job.analysis.score}/100</h3>
+          <p>
+            {job.analysis.basis} · {job.analysis.status} · {job.analysis.eligibility}
+          </p>
+          {(
+            [
+              ["Matching skills", "matching"],
+              ["Skills without verified evidence", "missing"],
+              ["Requirements", "requirements"],
+              ["Relevant projects", "projects"],
+              ["Relevant experience", "experience"],
+              ["Verified evidence", "evidence"],
+              ["Unknown requirements", "unknown"],
+              ["Reasons to apply", "apply"],
+              ["Concerns to review", "skip"],
+              ["CV adjustments", "adjustments"],
+              ["AI-selected requirements", "highlights"],
+            ] as const
+          ).map(([label, key]) => (
+            <div key={key}>
+              <b>{label}</b>
+              <p>{job.analysis?.[key].join(" · ") || "None identified"}</p>
+            </div>
+          ))}
+        </section>
+      )}
       <h3>Job description</h3>
       <p style={{ whiteSpace: "pre-wrap" }}>
         {job.description || "The source supplied no description."}
@@ -424,6 +468,15 @@ export function Discovery() {
     queryFn: () => discover<{ items: Listing[]; total: number }>("/jobs?" + params),
     enabled: !!settings.data,
   })
+  const cache = useQueryClient()
+  const batch = useMutation({
+    mutationFn: async (jobs: Listing[]) => {
+      for (const job of jobs) await discover("/jobs/" + job.id + "/analyze", {})
+      return jobs.length
+    },
+    onSettled: () => cache.invalidateQueries({ queryKey: ["discovery"] }),
+  })
+  const shortlist = results.data?.items.filter((j) => j.state === "shortlisted") ?? []
   const cancel = useAction()
   if (settings.error)
     return (
@@ -442,9 +495,7 @@ export function Discovery() {
       <ManualImport />
       <Card className="panel">
         <h2>Search history</h2>
-        {active && historyPage > 1 && (
-          <button onClick={() => setHistory(1)}>View active search</button>
-        )}
+        {active && historyPage > 1 && <button onClick={() => setHistory(1)}>View active search</button>}
         {runs.error && <Failure error={runs.error} />}
         {!runs.data?.length && <p>No searches recorded.</p>}
         {runs.data?.map((r) => (
@@ -483,6 +534,13 @@ export function Discovery() {
       </Card>
       <Card className="panel">
         <h2>Discovered internships</h2>
+        {shortlist.length > 0 && (
+          <button disabled={batch.isPending || cancel.isPending} onClick={() => batch.mutate(shortlist)}>
+            {batch.isPending ? "Analyzing shortlist…" : "Analyze shortlisted jobs on this page"}
+          </button>
+        )}
+        {batch.error && <Failure error={batch.error} />}
+        {batch.isSuccess && <p>Analyzed {batch.data} shortlisted opportunities.</p>}
         <div className="discovery-fields">
           <label>
             Title or company
@@ -503,7 +561,7 @@ export function Discovery() {
           <label>
             Sort by
             <select value={filters.sort} onChange={(e) => filter("sort", e.target.value)}>
-              {["priority", "published", "company", "recent"].map((s) => (
+              {["priority", "match_score", "published", "company", "recent"].map((s) => (
                 <option key={s}>{s}</option>
               ))}
             </select>
@@ -520,9 +578,11 @@ export function Discovery() {
             <table>
               <thead>
                 <tr>
-                  {["Position", "Company", "Location", "Published", "Source", "Status"].map((s) => (
-                    <th key={s}>{s}</th>
-                  ))}
+                  {["Position", "Company", "Location", "Published", "Source", "Status", "Match"].map(
+                    (s) => (
+                      <th key={s}>{s}</th>
+                    ),
+                  )}
                 </tr>
               </thead>
               <tbody>
@@ -536,6 +596,15 @@ export function Discovery() {
                     <td>{j.published ?? "Unknown"}</td>
                     <td>{j.source}</td>
                     <td>{j.state}</td>
+                    <td>
+                      {j.match_score == null ? "Unanalyzed" : j.match_score + "/100"}{" "}
+                      <button
+                        disabled={cancel.isPending || batch.isPending}
+                        onClick={() => cancel.mutate({ path: "/jobs/" + j.id + "/analyze", body: {} })}
+                      >
+                        Analyze
+                      </button>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -555,5 +624,38 @@ export function Discovery() {
         </div>
       </Card>
     </div>
+  )
+}
+
+export function Agent() {
+  const query = useQuery({
+    queryKey: ["discovery", "agent"],
+    queryFn: () =>
+      discover<{
+        model: string
+        connection: string
+        busy: boolean
+        job: number | null
+        error: string | null
+      }>("/agent"),
+    refetchInterval: 5000,
+    retry: false,
+  })
+  if (query.error) return <Failure error={query.error} />
+  const a = query.data
+  return (
+    <Card className="panel profile">
+      <h2>Local inference</h2>
+      {a ? (
+        <>
+          <p>Ollama · {a.connection}</p>
+          <p>Selected model · {a.model}</p>
+          <p>Activity · {a.job ? "Analyzing opportunity " + a.job : a.busy ? "Processing" : "Idle"}</p>
+          <p>Last inference error · {a.error ?? "None recorded"}</p>
+        </>
+      ) : (
+        <p>Checking Ollama…</p>
+      )}
+    </Card>
   )
 }

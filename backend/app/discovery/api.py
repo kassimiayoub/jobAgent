@@ -38,6 +38,7 @@ def brief(job):
             "source",
             "state",
             "priority",
+            "match_score",
             "skills",
         )
     }
@@ -245,7 +246,7 @@ def jobs(
     q: str = Query("", max_length=150),
     location: str = Query("", max_length=150),
     state: Literal["all", "discovered", "shortlisted", "dismissed"] = "all",
-    sort: Literal["priority", "published", "company", "recent"] = "priority",
+    sort: Literal["match_score", "priority", "published", "company", "recent"] = "priority",
     page: int = Query(1, ge=1),
     size: int = Query(15, ge=1, le=50),
 ):
@@ -263,6 +264,7 @@ def jobs(
         stmt = stmt.where(Job.state == state)
     order = {
         "priority": Job.priority.desc(),
+        "match_score": Job.match_score.desc(),
         "published": Job.published.desc(),
         "company": Job.company.asc(),
         "recent": Job.id.desc(),
@@ -291,6 +293,7 @@ def detail(key: int, request: Request):
         if not job:
             raise HTTPException(404, "Opportunity not found")
         return brief(job) | {
+            "analysis": job.analysis,
             "description": job.description,
             "original_description": job.original_description,
         }
