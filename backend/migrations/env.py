@@ -8,6 +8,8 @@ from app.discovery import models as discovery_models  # register discovery metad
 
 from app.documents import models as document_models
 
+from app.applications import models as application_models
+
 engine = make_engine()
 with engine.connect() as connection:
     context.configure(connection=connection, target_metadata=Base.metadata, render_as_batch=True)

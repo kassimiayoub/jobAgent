@@ -2,7 +2,7 @@ import { LayoutDashboard, Compass, Layers3, FileText, Contact, Inbox, CalendarDa
 export const modules = [
   {path:"/", title:"Overview", icon:LayoutDashboard, group:"Workspace", phase:1, detail:"Your internship search at a glance."},
   {path:"/discovery", title:"Internship discovery", icon:Compass, group:"Workspace", phase:3, detail:"Find internships using your verified preferences and permitted job sources."},
-  {path:"/applications", title:"Applications", icon:Layers3, group:"Workspace", phase:6, detail:"Prepared applications and their status history will appear here."},
+  {path:"/applications", title:"Applications", icon:Layers3, group:"Workspace", phase:6, detail:"Prepare packages, approve versions and track submissions."},
   {path:"/cv-studio", title:"CV studio", icon:FileText, group:"Workspace", phase:5, detail:"Generate and compare French and English CVs using your verified profile."},
   {path:"/profile", title:"My profile", icon:Contact, group:"Workspace", phase:2, detail:"Manage your verified experience, preferences and application answers."},
   {path:"/inbox", title:"Inbox", icon:Inbox, group:"Communications", phase:7, detail:"Recruiter conversations will appear here once Gmail is connected."},

@@ -1,3 +1,4 @@
+import { PrepareApplication } from "@/pages/Applications"
 import { useEffect, useState } from "react"
 import { Link } from "react-router-dom"
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query"
@@ -66,6 +67,7 @@ export function JobDetails({ id }: { id: string }) {
         </a>
       </div>
       <Link to={"/cv-studio?job="+id}>Generate CV</Link>
+      <PrepareApplication job={id}/>
       {action.error && <Failure error={action.error} />}
       <button
         disabled={action.isPending}

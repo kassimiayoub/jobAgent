@@ -7,7 +7,8 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, HTTPException, Request, Response
-from sqlalchemy import func, select, text
+from sqlalchemy import func, or_, select, text
+from app.applications.models import Application
 from sqlalchemy.orm import Session
 
 from app.discovery.models import Job
@@ -182,24 +183,28 @@ def get_document(db, key):
     return row
 
 
+def read_document(row, request):
+    try:
+        path = root(request) / UUID(row.token).hex
+        with os.fdopen(
+            os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb"
+        ) as handle:
+            if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                raise OSError
+            data = handle.read(5 * 1024 * 1024 + 1)
+        if len(data) > 5 * 1024 * 1024:
+            raise OSError
+    except (OSError, ValueError):
+        raise HTTPException(404, "Document file unavailable") from None
+    return data
+
+
 @router.get("/{key}/file")
 def file(key: int, request: Request, download: bool = False):
     with Session(request.app.state.engine) as db:
         row = get_document(db, key)
-        try:
-            path = root(request) / UUID(row.token).hex
-            with os.fdopen(
-                os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb"
-            ) as handle:
-                if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
-                    raise OSError
-                data = handle.read(5 * 1024 * 1024 + 1)
-            if len(data) > 5 * 1024 * 1024:
-                raise OSError
-        except (OSError, ValueError):
-            raise HTTPException(404, "Document file unavailable") from None
         return Response(
-            data,
+            read_document(row, request),
             media_type="application/pdf" if row.kind == "cv" else "text/plain",
             headers={
                 "X-Content-Type-Options": "nosniff",
@@ -213,5 +218,17 @@ def delete(key: int, request: Request):
     with Session(request.app.state.engine) as db, db.begin():
         db.execute(text("BEGIN IMMEDIATE"))
         row = get_document(db, key)
+        if db.scalar(
+            select(Application.id)
+            .where(
+                or_(
+                    Application.cv_id == key,
+                    Application.letter_id == key,
+                    Application.email_id == key,
+                )
+            )
+            .limit(1)
+        ):
+            raise HTTPException(409, "This version is attached to an application.")
         (root(request) / UUID(row.token).hex).unlink(missing_ok=True)
         row.deleted = True

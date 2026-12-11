@@ -70,3 +70,5 @@ footer {display:flex;align-items:center;gap:7px;margin-top:28px;font-size:11px;c
 .discovery .source-check {margin-block:5px}
 .discovery .discovery-fields textarea {resize:vertical;min-height:64px}
 .discovery-source {display:inline-block;vertical-align:top}
+.application-board {display:grid;grid-auto-flow:column;grid-auto-columns:minmax(165px,1fr);gap:12px;overflow-x:auto;padding:12px 0}
+.application-board section {background:var(--paper);border:1px solid var(--line);border-radius:9px;padding:10px;min-height:110px}

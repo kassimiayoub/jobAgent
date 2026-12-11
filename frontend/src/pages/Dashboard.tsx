@@ -1,3 +1,4 @@
+import { application, type ApplicationStats } from "@/lib/applications"
 import { useQuery } from "@tanstack/react-query"
 import { discover, type Stats } from "@/lib/discovery"
 import { Link } from "react-router-dom"
@@ -20,22 +21,24 @@ export function EventList({entries}: {entries: Entry[]}) {
 
 export function Dashboard({entries, loading, error}: {entries:Entry[], loading:boolean, error:boolean}) {
   const stats=useQuery({queryKey:["discovery","stats"],queryFn:()=>discover<Stats>("/stats"),retry:false,gcTime:0})
+  const tracking=useQuery({queryKey:["applications","stats"],queryFn:()=>application<ApplicationStats>("/stats"),retry:false,gcTime:0})
+  const counts=tracking.data
   const current=stats.isSuccess ? stats.data : undefined
   return <>
     <div className="metrics">{metrics.map(({name,icon:Icon,path},i) => <Link to={path} key={name}><Card className="metric">
       <div><span className="tile-icon"><Icon size={19}/></span><ArrowUpRight size={15}/></div>
-      <strong>{[current?.total,current?.relevant][i] ?? "—"}</strong><span>{name}</span>
+      <strong>{[current?.total,current?.relevant,counts?.applied,counts?.interviews][i] ?? "—"}</strong><span>{name}</span>
     </Card></Link>)}</div>
     <div className="columns"><Card className="panel"><header><div><h2>Recent opportunities</h2><p>Your latest internship discoveries</p></div><Link aria-label="Open discovery" to="/discovery"><ArrowUpRight/></Link></header>
       {current?.recent?.length ? <ul className="events">{current.recent.map(job=><li key={job.id}><Link to={"/jobs/"+job.id}>{job.title} · {job.company}</Link></li>)}</ul> :
       <div className="empty"><div className="radar"><Compass size={30}/></div><h3>{stats.isPending ? "Loading opportunities…" : current ? "No recent opportunities" : "Discovery statistics unavailable"}</h3><Link to={current?"/discovery":"/profile"}>{current?"Open internship discovery":"Open My profile to unlock discovery"}</Link></div>}
       {current && <small>{current.searches} searches recorded</small>}
     </Card><Card className="panel"><header><div><h2>Application pipeline</h2><p>Application and response metrics</p></div><Layers3 size={19}/></header>
-      <ul className="pipeline">{[{name:"Awaiting approval",icon:ListChecks},{name:"Recruiter responses",icon:Inbox},{name:"Response rate",icon:Percent}].map(({name,icon:Icon}) => <li key={name}><Icon size={17}/>{name}<b aria-label="Data unavailable">—</b></li>)}</ul>
-      <small>Available with application tracking</small>
+      <ul className="pipeline">{[{name:"Awaiting approval",icon:ListChecks},{name:"Recruiter responses",icon:Inbox},{name:"Response rate",icon:Percent}].map(({name,icon:Icon},i) => <li key={name}><Icon size={17}/>{name}<b>{[counts?.awaiting,counts?.responded,counts?.response_rate == null ? null : counts.response_rate+"%"][i] ?? "—"}</b></li>)}</ul>
+      <Link to="/applications">Open application tracker ↗</Link>
     </Card></div>
     <div className="columns"><Card className="panel"><header><div><h2>Workspace activity</h2><p>Live service events</p></div><Link to="/activity">View logs ↗</Link></header>
       {error ? <p role="alert">Activity could not be loaded.</p> : loading ? <p>Loading activity…</p> : entries.length ? <EventList entries={entries}/> : <p>No activity recorded.</p>}
-    </Card><Card className="panel"><header><h2>Upcoming interviews</h2><CalendarDays size={19}/></header><div className="quiet"><Radio size={19}/><div><h3>No interviews scheduled</h3><p>Calendar integration arrives in Phase 8.</p></div></div></Card></div>
+    </Card><Card className="panel"><header><h2>Upcoming interviews</h2><CalendarDays size={19}/></header><div className="quiet"><Radio size={19}/><div><h3>{counts?.interviews ? counts.interviews+" in the interview stage" : counts ? "No interviews scheduled" : "Interview count unavailable"}</h3><p>Calendar integration arrives in Phase 8.</p></div></div></Card></div>
   </>
 }

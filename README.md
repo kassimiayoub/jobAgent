@@ -130,3 +130,13 @@ Tailored documents prioritize saved matching evidence or run the deterministic r
 Choose **Motivation letter** or **Application email** for an editable plain-text draft. Initial drafts use verified evidence and fixed bilingual templates, so they work offline with Ollama stopped. Review any text you add before using the document.
 
 After generation, preview, compare, download or delete versions in **Document history**. Every saved version is independent. A verified profile or job change requires preparing a fresh draft. Generated files are stored in the private `documents/` folder under the workspace data directory. Include that folder with the SQLite database when making a workspace backup.
+
+## Phase 6 application tracking
+
+From an internship’s details, select **Prepare application**, then **Prepare package**. JobAgent creates one application per internship and reopens it on repeat requests. Preparation copies verified contact information, uses matching evidence to select relevant profile facts, and picks the latest available tailored documents in the package’s language. If a CV is missing, generate one from the application or choose a version from CV Studio. Initial cover letter and email text use verified facts. The editor lets you change those drafts and select exact document versions.
+
+Review the listed requirements and add any screening questions from the application form. Clearly separated questions detected in the job description are prefilled from exact matches in the verified answer catalog. Questions without a verified answer remain empty. Select a verified answer from the catalog or provide your own answer. Save changes, then select **Request approval**. An applicant name, tailored CV and answers to all included questions are required for approval.
+
+**Approve package** records the reviewed contents, original link and document versions. Use **Request changes** to reopen the package and clear its current approval. Download the ZIP or copy the individual drafts, then submit using the original application link. Select **Confirm manual submission** only once you have submitted. Use the table or Kanban view to track responses, technical tests, interviews and outcomes. Notes and status history are local. Downloaded ZIPs contain personal information and should be kept private.
+
+Applications use manual handoff. Overview totals count confirmed submissions and recorded responses, including archived applications in the historical totals. The scheduled interview count reflects the current interview stage. Calendar scheduling and email sending are later phases.

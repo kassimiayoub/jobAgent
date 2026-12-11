@@ -22,6 +22,7 @@ from app.discovery.service import Discovery
 from app.matching.api import router as matching_router
 from app.matching.provider import Ollama
 from app.documents.api import router as document_router
+from app.applications.api import router as applications_router
 from app.database import Activity, make_engine
 
 HOSTS = ["localhost", "127.0.0.1"]
@@ -65,6 +66,7 @@ def create_app(directory: Path | None = None) -> FastAPI:
     app.include_router(discovery_router)
     app.include_router(matching_router)
     app.include_router(document_router)
+    app.include_router(applications_router)
     app.add_middleware(CORSMiddleware, allow_origins=ORIGINS, allow_methods=["GET"])
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=HOSTS)
 
@@ -101,7 +103,7 @@ def create_app(directory: Path | None = None) -> FastAPI:
             with app.state.engine.connect() as connection:
                 revision = connection.scalar(text("SELECT version_num FROM alembic_version"))
                 connection.execute(select(Activity.id).limit(1))
-                if revision == "0006_documents":
+                if revision == "0007_applications":
                     return Health(status="ready", database="connected", revision=revision)
         except SQLAlchemyError:
             pass
