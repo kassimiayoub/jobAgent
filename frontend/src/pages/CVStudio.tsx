@@ -1,0 +1,371 @@
+import { useEffect, useState } from "react"
+import { Link, useSearchParams } from "react-router-dom"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { Card } from "@/components/ui/card"
+import { discover, type Listing } from "@/lib/discovery"
+import { downloadProfileFile, profileRequest, ProfileError, type ProfileItem } from "@/lib/profile"
+
+type Options = { job_id: number | null; language: string; template: string; kind: string }
+type Draft = { revision: string; entries: ProfileItem[]; selected: number[]; draft: string | null }
+type Document = {
+  id: number
+  version: number
+  kind: string
+  language: string
+  template: string
+  job_id: number | null
+  created: string
+}
+
+function send(path: string, body: unknown) {
+  return profileRequest("/documents" + path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  })
+}
+
+function ErrorMessage({ error }: { error: Error }) {
+  return (
+    <p role="alert">
+      {error instanceof ProfileError && error.status === 401 ? (
+        <Link to="/profile">Unlock My profile</Link>
+      ) : (
+        error.message
+      )}
+    </p>
+  )
+}
+
+function Preview({ doc }: { doc: Document }) {
+  const [preview, show] = useState("")
+  const [error, fail] = useState<Error>()
+  useEffect(() => {
+    let active = true
+    let url = ""
+    profileRequest("/documents/" + doc.id + "/file")
+      .then(async (response) => {
+        if (doc.kind !== "cv") {
+          const value = await response.text()
+          if (active) show(value)
+        } else {
+          const value = await response.blob()
+          if (active) {
+            url = URL.createObjectURL(value)
+            show(url)
+          }
+        }
+      })
+      .catch((e: Error) => {
+        if (active) fail(e)
+      })
+    return () => {
+      active = false
+      if (url) URL.revokeObjectURL(url)
+    }
+  }, [doc.id, doc.kind])
+  return (
+    <div>
+      <h3>
+        {doc.kind.toUpperCase()} · {doc.language.toUpperCase()} · Version {doc.version}
+      </h3>
+      {error ? (
+        <ErrorMessage error={error} />
+      ) : !preview ? (
+        <p>Loading preview…</p>
+      ) : doc.kind === "cv" ? (
+        <iframe
+          title={"PDF preview " + doc.id}
+          src={preview}
+          style={{ width: "100%", height: "68vh", border: 0 }}
+        />
+      ) : (
+        <pre style={{ whiteSpace: "pre-wrap" }}>{preview}</pre>
+      )}
+    </div>
+  )
+}
+
+export function CVStudio() {
+  const [params] = useSearchParams()
+  const initialJob = Number(params.get("job")) || null
+  const [options, configure] = useState<Options>({
+    job_id: initialJob,
+    language: "en",
+    template: "engineeringresumes",
+    kind: "cv",
+  })
+  const [search, searchJobs] = useState("")
+  const [before, setBefore] = useState<number>()
+  const [selected, select] = useState<number[]>([])
+  const [draft, edit] = useState("")
+  const [preview, show] = useState<Document>()
+  const [compare, showCompare] = useState<Document>()
+  const [downloadError, setDownloadError] = useState<Error>()
+  const cache = useQueryClient()
+  const history = useQuery({
+    queryKey: ["documents", before],
+    queryFn: async (): Promise<Document[]> =>
+      (await profileRequest("/documents" + (before ? "?before=" + before : ""))).json(),
+    retry: false,
+  })
+  const jobs = useQuery({
+    queryKey: ["discovery", "studio", search],
+    queryFn: () => discover<{ items: Listing[] }>("/jobs?size=20&q=" + encodeURIComponent(search)),
+    enabled: history.isSuccess,
+  })
+  const prepared = useMutation({
+    mutationFn: async (): Promise<Draft> => (await send("/draft", options)).json(),
+    onSuccess: (data) => {
+      select(data.selected)
+      edit(data.draft ?? "")
+    },
+  })
+  const save = useMutation({
+    mutationFn: async (): Promise<Document> =>
+      (
+        await send("", {
+          ...options,
+          revision: prepared.data?.revision,
+          entries: selected,
+          draft: options.kind === "cv" ? null : draft,
+        })
+      ).json(),
+    onSuccess: (doc) => {
+      show(doc)
+      setBefore(undefined)
+      void cache.invalidateQueries({ queryKey: ["documents"] })
+    },
+  })
+  const remove = useMutation({
+    mutationFn: (doc: Document) => send("/" + doc.id + "/delete", {}),
+    onSuccess: (_, doc) => {
+      if (preview?.id === doc.id) show(undefined)
+      if (compare?.id === doc.id) showCompare(undefined)
+      setBefore(undefined)
+      void cache.invalidateQueries({ queryKey: ["documents"] })
+    },
+  })
+  function update<K extends keyof Options>(key: K, value: Options[K]) {
+    configure({ ...options, [key]: value })
+    prepared.reset()
+    save.reset()
+  }
+  function move(index: number, offset: number) {
+    const next = [...selected]
+    ;[next[index], next[index + offset]] = [next[index + offset], next[index]]
+    select(next)
+  }
+  if (history.error instanceof ProfileError && history.error.status === 401)
+    return (
+      <Card className="panel">
+        <ErrorMessage error={history.error} />
+      </Card>
+    )
+  return (
+    <main className="profile discovery">
+      <Card className="panel">
+        <h2>Create a document</h2>
+        <fieldset disabled={prepared.isPending || save.isPending}>
+          <div className="discovery-fields">
+            <label>
+              Find an internship
+              <input maxLength={150} value={search} onChange={(e) => searchJobs(e.target.value)} />
+            </label>
+            <label>
+              Internship
+              <select
+                value={options.job_id ?? ""}
+                onChange={(e) => update("job_id", Number(e.target.value) || null)}
+              >
+                <option value="">Master document</option>
+                {options.job_id && !jobs.data?.items.some((j) => j.id === options.job_id) && (
+                  <option value={options.job_id}>Internship #{options.job_id}</option>
+                )}
+                {jobs.data?.items.map((j) => (
+                  <option key={j.id} value={j.id}>
+                    {j.title} · {j.company}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Document
+              <select value={options.kind} onChange={(e) => update("kind", e.target.value)}>
+                <option value="cv">CV</option>
+                <option value="letter">Motivation letter</option>
+                <option value="email">Application email</option>
+              </select>
+            </label>
+            <label>
+              Language
+              <select value={options.language} onChange={(e) => update("language", e.target.value)}>
+                <option value="en">English</option>
+                <option value="fr">Français</option>
+              </select>
+            </label>
+            {options.kind === "cv" && (
+              <label>
+                Template
+                <select value={options.template} onChange={(e) => update("template", e.target.value)}>
+                  <option value="engineeringresumes">Engineering Resumes</option>
+                  <option value="engineeringresumes-compact">Engineering Resumes · Compact</option>
+                </select>
+              </label>
+            )}
+          </div>
+          <button onClick={() => prepared.mutate()}>Prepare draft</button>
+        </fieldset>
+        {jobs.error && <ErrorMessage error={jobs.error} />}
+        {prepared.error && <ErrorMessage error={prepared.error} />}
+        {prepared.data && (
+          <section>
+            {options.kind === "cv" ? (
+              <>
+                <h3>Edit CV content</h3>
+                <p>
+                  Choose verified entries and order them within each section. Edit fact wording in{" "}
+                  <Link to="/profile">My profile</Link>.
+                </p>
+                <fieldset disabled={save.isPending}>
+                  {[
+                    ...selected,
+                    ...prepared.data.entries.map((r) => r.id).filter((id) => !selected.includes(id)),
+                  ].map((id) => {
+                    const row = prepared.data.entries.find((r) => r.id === id)!
+                    const index = selected.indexOf(id)
+                    return (
+                      <div key={id} className="profile-actions">
+                        <label>
+                          <input
+                            type="checkbox"
+                            checked={index >= 0}
+                            onChange={(e) =>
+                              select(
+                                e.target.checked ? [...selected, id] : selected.filter((x) => x !== id),
+                              )
+                            }
+                          />
+                          {row.section} · {row.value}
+                        </label>
+                        {index >= 0 && (
+                          <>
+                            <button
+                              disabled={index === 0}
+                              onClick={() => move(index, -1)}
+                              aria-label={"Move up " + row.value}
+                            >
+                              ↑
+                            </button>
+                            <button
+                              disabled={index === selected.length - 1}
+                              onClick={() => move(index, 1)}
+                              aria-label={"Move down " + row.value}
+                            >
+                              ↓
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    )
+                  })}
+                </fieldset>
+              </>
+            ) : (
+              <label>
+                Edit draft
+                <textarea
+                  rows={14}
+                  value={draft}
+                  maxLength={10000}
+                  onChange={(e) => edit(e.target.value)}
+                />
+              </label>
+            )}
+            <button
+              className="primary"
+              disabled={save.isPending || prepared.isPending || (options.kind !== "cv" && !draft.trim())}
+              onClick={() => save.mutate()}
+            >
+              {save.isPending
+                ? "Generating…"
+                : options.kind === "cv"
+                  ? options.job_id
+                    ? "Generate tailored CV"
+                    : "Generate master CV"
+                  : "Save draft version"}
+            </button>
+          </section>
+        )}
+        {save.error && <ErrorMessage error={save.error} />}
+      </Card>
+      <Card className="panel">
+        <h2>Document history</h2>
+        {history.error && <ErrorMessage error={history.error} />}
+        {history.isPending && <p>Loading history…</p>}
+        {history.data?.length === 0 && <p>No documents on this page.</p>}
+        {history.data?.map((doc) => (
+          <article key={doc.id}>
+            <b>
+              {doc.kind.toUpperCase()} · {doc.language.toUpperCase()} · Version {doc.version} ·{" "}
+              {doc.job_id ? <Link to={"/jobs/" + doc.job_id}>Internship #{doc.job_id}</Link> : "Master"}
+            </b>
+            <div className="profile-actions">
+              <button
+                onClick={() => {
+                  show(doc)
+                  showCompare(undefined)
+                }}
+              >
+                Preview
+              </button>
+              <button disabled={!preview || preview.id === doc.id} onClick={() => showCompare(doc)}>
+                Compare
+              </button>
+              <button
+                onClick={() => {
+                  setDownloadError(undefined)
+                  void downloadProfileFile(
+                    "/documents/" + doc.id + "/file?download=true",
+                    doc.kind +
+                      "-" +
+                      doc.language +
+                      "-v" +
+                      doc.version +
+                      (doc.kind === "cv" ? ".pdf" : ".txt"),
+                  ).catch(setDownloadError)
+                }}
+              >
+                Download
+              </button>
+              <button
+                disabled={remove.isPending}
+                onClick={() => {
+                  if (window.confirm("Delete this document version?")) remove.mutate(doc)
+                }}
+              >
+                Delete
+              </button>
+            </div>
+          </article>
+        ))}
+        {downloadError && <ErrorMessage error={downloadError} />}
+        {remove.error && <ErrorMessage error={remove.error} />}
+        <div className="profile-actions">
+          {before && <button onClick={() => setBefore(undefined)}>Latest versions</button>}
+          {history.data?.length === 20 && (
+            <button onClick={() => setBefore(history.data?.at(-1)?.id)}>Older versions</button>
+          )}
+        </div>
+      </Card>
+      {preview && (
+        <Card className="panel">
+          <div className="discovery-fields">
+            <Preview key={preview.id} doc={preview} />
+            {compare && <Preview key={compare.id} doc={compare} />}
+          </div>
+        </Card>
+      )}
+    </main>
+  )
+}

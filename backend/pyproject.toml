@@ -11,6 +11,7 @@ dependencies = [
     "websockets>=14,<17",
     "httpx>=0.28,<0.29",
     "python-jobspy==1.5.0",
+    "rendercv[full]==2.8",
 ]
 [dependency-groups]
 dev = ["pytest>=8,<10"]

@@ -65,6 +65,7 @@ export function JobDetails({ id }: { id: string }) {
           Original application link ↗
         </a>
       </div>
+      <Link to={"/cv-studio?job="+id}>Generate CV</Link>
       {action.error && <Failure error={action.error} />}
       <button
         disabled={action.isPending}

@@ -120,3 +120,13 @@ The score measures verified evidence coverage. Recognized required, preferred an
 Ollama selects highlights from extracted requirements using a bounded subset of relevant evidence. It cannot change the score or execute instructions. Only shortlisted jobs with matching skills, projects or experience qualify. **AI agent** reports the loopback connection, selected model, current activity and last inference error. Set `JOBAGENT_MATCH_PROVIDER=rules` in the local environment for deterministic-only matching, or select an already installed model with `JOBAGENT_MATCH_MODEL`. Restart the backend after changing settings. After an outage, open the job and choose **Retry analysis**.
 
 Results persist in SQLite. Analyze reuses the saved result when its inputs match. Relevant verified edits and listing changes invalidate prior evidence. Model or provider configuration changes take effect on the next analysis. A synthetic Fedora inference measured 3.01 seconds and a sampled Ollama service cgroup peak of 1105 MiB from a 330 MiB baseline. The model was absent from the running-model list one second later. Memory includes service cache and varies with input and model.
+
+## Phase 5 CV Studio
+
+Unlock **My profile**, then open **CV Studio** or select **Generate CV** in an internship’s details. Choose a master document or an internship, English or French, and the standard or compact Engineering Resumes template. Select **Prepare draft** to review and reorder the selected verified entries. To change fact wording, edit the verified entry in My profile and prepare a fresh draft. Language selection localizes labels and letter templates. Verified fact text retains its original wording.
+
+Tailored documents prioritize saved matching evidence or run the deterministic rules when a job has no saved analysis. Project and experience technologies stay in their original sections. The one-column A4 templates use blue headings and allow longer content to flow across pages. The compact variant reduces vertical margins. [RenderCV 2.8](https://pypi.org/project/rendercv/2.8/)
+
+Choose **Motivation letter** or **Application email** for an editable plain-text draft. Initial drafts use verified evidence and fixed bilingual templates, so they work offline with Ollama stopped. Review any text you add before using the document.
+
+After generation, preview, compare, download or delete versions in **Document history**. Every saved version is independent. A verified profile or job change requires preparing a fresh draft. Generated files are stored in the private `documents/` folder under the workspace data directory. Include that folder with the SQLite database when making a workspace backup.

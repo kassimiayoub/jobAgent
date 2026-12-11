@@ -6,6 +6,8 @@ from app.profile import models  # register profile tables for migration comparis
 
 from app.discovery import models as discovery_models  # register discovery metadata
 
+from app.documents import models as document_models
+
 engine = make_engine()
 with engine.connect() as connection:
     context.configure(connection=connection, target_metadata=Base.metadata, render_as_batch=True)
