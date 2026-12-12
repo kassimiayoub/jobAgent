@@ -6,6 +6,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.discovery.rules import fold, word
+from app.documents.knowledge import retrieve
 from app.matching.rules import evaluate, excerpts, skill_key
 from app.profile.languages import AMBIGUOUS, needs_language_review, programming_name
 
@@ -84,7 +85,8 @@ def selection(records, job, analysis):
     match = analysis or (evaluate(job, records) if job else {})
     ranked = {"project": match.get("projects", []), "experience": match.get("experience", [])}
     matched = {skill_key(name) for name in match.get("matching", [])}
-    skill_rows = sorted(unique_skills(records), key=lambda row: skill_key(row.value) not in matched)
+    role_skills = {skill_key(name) for name in retrieve(job, "en")["skills"]}
+    skill_rows = sorted(unique_skills(records), key=lambda row: (skill_key(row.value) not in matched, skill_key(row.value) not in role_skills))
     if matched:
         skill_rows = [row for row in skill_rows if skill_key(row.value) in matched]
     elif job:
@@ -152,6 +154,26 @@ def join_list(values, french):
             if len(values) > 1 else next(iter(values), ""))
 
 
+
+def education_title(record, language):
+    label = clean(record.value.split("|", 1)[0])
+    if fold(label) in {"software development studies", "software development", "developpement logiciel"}:
+        return "Développement logiciel" if language == "fr" else "Software development"
+    return label
+
+
+def education_sentence(records, language):
+    row = next((row for row in records if row.section == "education"), None)
+    if not row:
+        return ""
+    title = education_title(row, language)
+    institution = clean(row.fields.get("institution", ""))
+    if not title or len(title) > 110:
+        return ""
+    if language == "fr":
+        return f"Formation en {title[:1].lower() + title[1:]}" + (f" à {institution}" if institution else "") + "."
+    return f"Academic training in {title[:1].lower() + title[1:]}" + (f" at {institution}" if institution else "") + "."
+
 def role_summary(options, records, job):
     if not job:
         row = next((row for row in records if row.section == "summary"), None)
@@ -160,11 +182,11 @@ def role_summary(options, records, job):
     skills = join_list([clean(row.value) for row in unique_skills(records)][:3], french)
     project = labels(records, "project")
     role = clean(job.title)
-    education = labels(records, "education")
+    education = education_sentence(records, options.language)
     pieces = [f"Candidature pour « {role} »." if french else f"Applying for the {role} internship."
               if not re.search(r"\bintern(?:ship)?\b", role, re.I) else f"Applying for {role}."]
-    if education and len(education) <= 110:
-        pieces.append(f"Formation en {education}." if french else f"Academic background in {education}.")
+    if education:
+        pieces.append(education)
     if skills:
         pieces.append(f"Compétences techniques en {skills}." if french else f"Technical skills include {skills}.")
     if project:
@@ -224,7 +246,7 @@ def cv_data(options, records, job=None):
                      for name, levels in spoken.values()]
         else:
             items = [
-                {"title": clean(row.value),
+                {"title": education_title(row, options.language) if group == "education" else clean(row.value),
                  "subtitle": " · ".join(clean(row.fields[key]) for key in ("institution", "employer", "issuer", "dates", "date") if row.fields.get(key)),
                  "bullets": bullets(row, options.language),
                  "stack": clean(row.fields.get("technologies", ""))}
@@ -270,13 +292,13 @@ def role_duties(job, french):
     return join_list([fr if french else en for pattern, en, fr in DUTY_TOPICS if re.search(pattern, text)][:3], french)
 
 
-def draft(options, records, job, attachments=False):
+def draft(options, records, job, attachments=False, *, style="standard"):
     french = options.language == "fr"
     name = labels(records, "name")
     target = clean(job.title) if job else ("stage" if french else "internship")
     employer = (" chez " if french else " at ") + clean(job.company) if job and job.company else ""
     skills = join_list([clean(row.value) for row in unique_skills(records)][:3], french)
-    education = labels(records, "education")
+    education = education_sentence(records, options.language)
     project = next((row for row in records if row.section == "project"), None)
     experience = next((row for row in records if row.section == "experience"), None)
     subject = ("Objet : Candidature — " if french else "Subject: Application — ") + target
@@ -284,9 +306,8 @@ def draft(options, records, job, attachments=False):
     intro = (f"Je vous adresse ma candidature pour « {target} »{employer}." if french
              else f"I am applying for {target}{employer}.")
     qualification = []
-    if education and len(education) <= 160:
-        qualification.append(f"Mon parcours comprend une formation en {education}." if french
-                             else f"My academic background includes {education}.")
+    if education:
+        qualification.append(education)
     if skills:
         qualification.append(f"Mes compétences techniques incluent {skills}." if french
                              else f"My technical skills include {skills}.")
@@ -301,9 +322,8 @@ def draft(options, records, job, attachments=False):
     relevance = (f"Les missions du stage couvrent notamment {duty}." if french
                  else f"The role includes {duty}.") if duty else ""
     examples = []
-    for record in (experience, project):
-        if not record:
-            continue
+    evidence = [record for record in (experience, project) if record]
+    for record in evidence[:1] if style == "concise" else evidence:
         context = wording(record, options.language)
         short = next((line for line in (context or "").splitlines() if 0 < len(line) <= 250), "")
         if record.section == "project":

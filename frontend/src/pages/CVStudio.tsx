@@ -89,6 +89,38 @@ function Preview({ doc, pdf = doc.kind === "cv" }: { doc: Document; pdf?: boolea
   )
 }
 
+function WritingPreferences() {
+  const cache = useQueryClient()
+  const [style, setStyle] = useState<"standard" | "concise">()
+  const key = ["documents", "writing-preference"]
+  const settings = useQuery({
+    queryKey: key,
+    queryFn: async (): Promise<{ revision: number; style: "standard" | "concise" }> =>
+      (await profileRequest("/documents/writing-preference")).json(),
+    retry: false,
+  })
+  const save = useMutation({
+    mutationFn: () => send("/writing-preference", { revision: settings.data?.revision, style }),
+    onSuccess: async () => {
+      await cache.invalidateQueries({ queryKey: key })
+      setStyle(undefined)
+    },
+  })
+  if (!settings.data || !settings.data.style) return null
+  return <Card className="panel">
+    <h2>Writing preferences</h2>
+    <label>Motivation letter detail
+      <select value={style ?? settings.data.style} onChange={(event) => setStyle(event.target.value === "concise" ? "concise" : "standard")}>
+        <option value="standard">Standard · up to two evidence examples</option>
+        <option value="concise">Concise · one evidence example</option>
+      </select>
+    </label>
+    <button disabled={!style || save.isPending} onClick={() => save.mutate()}>Save writing preference</button>
+    <p>Use Standard to reset the preference. Edit reviewed English and French wording for individual facts in <Link to="/profile">My profile</Link>.</p>
+    {save.error && <ErrorMessage error={save.error} />}
+  </Card>
+}
+
 export function CVStudio() {
   const [params] = useSearchParams()
   const initialJob = Number(params.get("job")) || null
@@ -169,6 +201,7 @@ export function CVStudio() {
     )
   return (
     <main className="profile discovery">
+      <WritingPreferences />
       <Card className="panel">
         <h2>Create a document</h2>
         <fieldset disabled={prepared.isPending || save.isPending}>

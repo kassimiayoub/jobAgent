@@ -25,6 +25,7 @@ from app.documents.content import (
     localization_review,
 )
 from app.documents.models import Document
+from app.documents.knowledge import PreferenceEdit, WritingPreference, preference, retrieve
 from app.documents.render import render_pdf
 from app.profile.store import verified_entries
 from app.matching.rules import VERSION as MATCH_VERSION, evaluate
@@ -43,7 +44,7 @@ def inputs(db, options):
     context = [job.title, job.company, job.location, job.description] if job else None
     checksum = hashlib.sha256(
         json.dumps(
-            ["document-v2", MATCH_VERSION, context, [r.model_dump() for r in records]], sort_keys=True
+            ["document-v3", MATCH_VERSION, retrieve(job, options.language)["version"], preference(db).style, context, [r.model_dump() for r in records]], sort_keys=True
         ).encode()
     ).hexdigest()
     return job, records, checksum
@@ -88,6 +89,23 @@ def write_file(path, data):
         file.write(data)
 
 
+@router.get("/writing-preference")
+def get_writing_preference(request: Request):
+    with Session(request.app.state.engine) as db:
+        return preference(db)
+
+
+@router.post("/writing-preference")
+def save_writing_preference(body: PreferenceEdit, request: Request):
+    with Session(request.app.state.engine) as db, db.begin():
+        db.execute(text("BEGIN IMMEDIATE"))
+        previous = preference(db)
+        if previous.revision != body.revision:
+            raise HTTPException(409, "Writing preference changed. Reload first.")
+        db.merge(WritingPreference(id=1, revision=body.revision + 1, style=body.style))
+        return PreferenceEdit(revision=body.revision + 1, style=body.style)
+
+
 @router.post("/draft")
 def prepare(options: Options, request: Request):
     with Session(request.app.state.engine) as db:
@@ -102,9 +120,10 @@ def prepare(options: Options, request: Request):
             entries=records,
             selected=selected,
             reasons=reasons,
+            knowledge=retrieve(job, options.language),
             localization_review=localization_review(records, options.language),
             language_review=[r.id for r in records if r.section == "language" and needs_language_review(r.value)],
-            draft=draft(options, [indexed[i] for i in selected], job)
+            draft=draft(options, [indexed[i] for i in selected], job, style=preference(db).style)
             if options.kind != "cv"
             else None,
         )
@@ -136,7 +155,7 @@ async def generate(options: Generation, request: Request):
                 if not payload["cv"]["sections"]:
                     raise HTTPException(422, "Select at least one CV section")
             else:
-                data = (options.draft or draft(options, chosen, job)).encode()
+                data = (options.draft or draft(options, chosen, job, style=preference(db).style)).encode()
         directory = root(request)
         pdf = None
         if options.kind in {"cv", "letter"}:

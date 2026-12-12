@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "basis": "JOBAGENT_RECRUITMENT_SPEC.md, sections 5–8",
+  "common": [
+    "Use verified evidence and distinguish individual contributions from team outcomes.",
+    "Use a simple single-column CV with selectable text and recognizable headings.",
+    "Keep job requirements separate from candidate qualifications.",
+    "Use an evidence-backed example and a specific learning objective in the letter.",
+    "Keep email shorter than the letter and mention attachments only when selected."
+  ],
+  "languages": {
+    "en": ["Use clear action verbs and concise clauses.", "Keep official names and technologies."],
+    "fr": ["Employer des phrases directes et une formule de politesse adaptée.", "Conserver les noms officiels et les technologies."]
+  },
+  "roles": {
+    "backend": {"terms": ["backend", "back end", "api"], "en": "API development and testing", "fr": "le développement et les tests d’API", "skills": ["Python","FastAPI","Django","Spring","PostgreSQL","SQL","REST"]},
+    "frontend": {"terms": ["frontend", "front end", "interface"], "en": "building and testing user interfaces", "fr": "la réalisation et les tests d’interfaces", "skills": ["TypeScript","JavaScript","React","Vue","HTML","CSS"]},
+    "full_stack": {"terms": ["full stack", "fullstack"], "en": "connecting user interfaces with application services", "fr": "l’intégration des interfaces aux services applicatifs", "skills": ["TypeScript","React","Python","REST","PostgreSQL"]},
+    "systems": {"terms": ["systems", "systemes", "embedded", "embarque"], "en": "systems programming and debugging", "fr": "la programmation système et le débogage", "skills": ["C","C++","Linux","TCP","GDB"]},
+    "devops": {"terms": ["devops", "sre", "infrastructure"], "en": "deployment and infrastructure automation", "fr": "le déploiement et l’automatisation de l’infrastructure", "skills": ["Docker","Nginx","Linux","Git","CI/CD","Terraform"]},
+    "ai": {"terms": ["machine learning", "intelligence artificielle", "automation", "automatisation", "ai"], "en": "automation and evaluation of software workflows", "fr": "l’automatisation et l’évaluation de processus logiciels", "skills": ["Python","SQL","PyTorch","pandas"]}
+  },
+  "examples": {
+    "en": {"strong": "Implemented request validation for a team project's REST API.", "poor": "Expert in all backend technologies."},
+    "fr": {"strong": "Ajout de la validation des requêtes à l’API REST d’un projet d’équipe.", "poor": "Expert de toutes les technologies backend."}
+  }
+}

@@ -7,6 +7,7 @@ from app.profile import models  # register profile tables for migration comparis
 from app.discovery import models as discovery_models  # register discovery metadata
 
 from app.documents import models as document_models
+from app.documents import knowledge as document_knowledge
 
 from app.applications import models as application_models
 

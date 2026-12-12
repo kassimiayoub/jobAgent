@@ -33,6 +33,7 @@ from app.discovery.models import Job
 from app.discovery.rules import fold, safe_url
 from app.discovery.service import event
 from app.documents import api as document_api
+from app.documents.knowledge import preference
 from app.documents.content import Generation, Options, draft, recommended
 from app.profile.store import verified_entries
 from app.documents.models import Document
@@ -115,7 +116,7 @@ def seed(db, app, job, request, *, selected=None, language=None):
                 if doc
                 else draft(
                     Options(job_id=job.id, language=language, kind=kind), relevant, job,
-                    attachments=kind == "email" and bool(app.cv_id or app.letter_id),
+                    attachments=kind == "email" and bool(app.cv_id or app.letter_id), style=preference(db).style,
                 )
             )
     verified = {fold(a.question).rstrip("?"): a.answer for a in answer_memory(db)}
