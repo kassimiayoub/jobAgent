@@ -161,7 +161,7 @@ async def execute(ctx, task):
                     await asyncio.wait({search_task}, timeout=.5)
             finally:
                 if runner.active == key and not runner.task.done():
-                    await runner.stop("paused" if budget_expired else "cancelled")
+                    await runner.stop("paused" if budget_expired or ctx.pause_requested() else "cancelled")
             with Session(state.engine) as db:
                 search = db.get_one(Search, key)
                 added = sum(r["added"] for r in search.reports)

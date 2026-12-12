@@ -66,6 +66,7 @@ export function AgentControl(){
       <button disabled={pending||!!active||data.state==="paused"||!!draft} onClick={()=>post("run",{task,dry:true})}>Preview dry run</button></div>
       <p role="status">{message}</p>
       <p>{data.totals.discovered} discovered · {data.totals.analyzed} analyzed · {data.totals.prepared} prepared · <Link to="/applications">{data.pending} packages for review</Link></p>
+      <p>JobAgent prepares materials. You apply and send every recruitment email.</p>
       <p><Link to="/inbox">{data.review.mail} messages for review</Link> · <Link to="/interviews">{data.review.calendar} local calendar changes</Link></p>
       {data.suggestions.length>0&&<><h3>Suggested for preparation</h3><ul>{data.suggestions.map(j=><li key={j.id}><Link to={"/jobs/"+j.id}>{j.title} · {j.score}/100</Link></li>)}</ul></>}
       <p>{Object.entries(data.integrations).map(([k,v])=>k+" · "+v).join(" | ")}</p>

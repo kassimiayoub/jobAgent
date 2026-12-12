@@ -280,6 +280,7 @@ def detail(key: int, request: Request):
         analysis_state = "current" if job.match_key == match_key else "outdated" if job.analysis else "missing"
         analysis = job.analysis if analysis_state == "current" else evaluate(job, match_records)
         gaps = missing(app)
+        requirement_warnings = list(dict.fromkeys(analysis["concerns"] + analysis.get("unresolved_requirements", [])))
         quality_warnings = sorted({issue for doc in selected_docs for issue in (doc.quality_issues or [])})
         warnings = list(quality_warnings)
         if not app.letter_id:
@@ -303,11 +304,9 @@ def detail(key: int, request: Request):
                 }
                 for doc in available.values()
             ],
-            "ready_for_review": app.status == "preparing" and not gaps and not quality_warnings,
+            "ready_for_review": app.status == "preparing" and not gaps and not quality_warnings and not requirement_warnings,
             "analysis_state": analysis_state,
-            "requirements_to_review": analysis["concerns"] + [
-                item for item in analysis["unknown"] if item.startswith("Verify ")
-            ],
+            "requirements_to_review": requirement_warnings,
             "warnings": warnings,
             "verified_answers": answer_memory(db),
             "missing": gaps,

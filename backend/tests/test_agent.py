@@ -94,7 +94,7 @@ def test_scheduler_controls_and_cooldown(client):
     assert c.post(BASE + "/run", json={}).status_code == 409
     control(c, "pause")
     assert wait(c, run["id"])["status"] == "cancelled"
-    assert c.get(DISC + "/searches").json()[0]["status"] == "cancelled"
+    assert c.get(DISC + "/searches").json()[0]["status"] == "paused"
     control(c, "resume")
     assert c.post(BASE + "/run", json={"task": "preparation"}).status_code == 409
     key = launch(c, "discovery")

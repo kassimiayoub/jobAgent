@@ -39,7 +39,7 @@ def clean(value, limit=100):
 
 
 def opportunity(job):
-    values = [clean(job.company), clean(job.title, 140), clean(job.location)]
+    values = [clean(job.company), clean(job.title, 140), clean(job.location), clean(job.source)]
     if job.match_score is not None:
         values.append(f"Match {job.match_score}/100")
     return " · ".join(filter(None, values))
@@ -101,7 +101,7 @@ def notification_events(db, cfg, cursor, now, gmail_owner, match_error, scope=No
 
     if "packages" in settings:
         for status, prefix, label in (
-            ("preparing", "prepared", "Application package prepared"),
+            ("preparing", "prepared", "Application package needs review"),
             ("awaiting_approval", "approval", "Application awaiting approval"),
         ):
             key = literal(prefix + ":") + cast(Application.id, String)
@@ -111,7 +111,7 @@ def notification_events(db, cfg, cursor, now, gmail_owner, match_error, scope=No
             if status == "preparing":
                 query = query.where(Application.cv_id.is_not(None))
             for app, job in db.execute(query):
-                result.append((f"{prefix}:{app.id}", f"{label}\n{opportunity(job)}\nReview locally: {LOCAL}/applications/{app.id}"))
+                result.append((f"{prefix}:{app.id}", f"{label}\n{opportunity(job)}\nReview on your JobAgent desktop: {LOCAL}/applications/{app.id}"))
 
     messages = db.execute(
         select(Message, Job)

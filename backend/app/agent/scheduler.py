@@ -3,7 +3,7 @@ import asyncio
 import time
 
 from fastapi import HTTPException, Request
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.agent.models import Clock, Control, INTERVALS, Policy, Run
@@ -61,10 +61,16 @@ class Context:
     def check(self, step):
         with write(self.engine) as db:
             run = db.get_one(Run, self.key)
-            if run.cancel:
+            if run.cancel or self.request.app.state.agent.closing:
                 raise Stopped()
             if run.step != step:
                 run.step = step
+
+    def pause_requested(self):
+        if self.request.app.state.agent.closing:
+            return True
+        with Session(self.engine) as db:
+            return db.get_one(Control, 1).state == "paused"
 
     def increment(self, field, value=1, db=None):
         if db is None:
@@ -106,8 +112,6 @@ class Scheduler:
 
     async def stop(self):
         self.closing = True
-        with write(self.engine) as db:
-            db.execute(update(Run).where(Run.status == "running").values(cancel=True))
         self.wake.set()
         if self.task:
             await self.task
@@ -182,7 +186,7 @@ class Scheduler:
                 elif ctx.skipped and task != "workflow":
                     outcome = "skipped"
             except Stopped:
-                outcome = "cancelled"
+                outcome = "interrupted" if self.closing else "cancelled"
             except Exception as exc:
                 outcome = "failed"
                 # Never persist arbitrary provider errors, external content or credentials.
@@ -204,6 +208,8 @@ class Scheduler:
                         clock.failures += 1
                     retry = scheduled and outcome == "failed" and clock.failures in (1, 2)
                     clock.due = timestamp() + (60*clock.failures if retry else policy.intervals[task]*60)
+                    if outcome == "interrupted":
+                        clock.due = timestamp() + 60
                     if ctx.deferred and task == "discovery":
                         clock.due = min(clock.due, timestamp() + 300)
                     if clock.failures > 2:

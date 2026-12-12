@@ -185,7 +185,7 @@ def test_package_readiness_and_latest_suggestions(client):
     assert detail()["analysis_state"] == "missing"
     assert any("Docker" in item for item in detail()["requirements_to_review"])
     assert client.post(path + "/generate-cv", json={"revision": detail()["revision"]}).is_success
-    assert detail()["ready_for_review"]
+    assert not detail()["ready_for_review"]
     client.post(path + "/generate-letter", json={"revision": detail()["revision"]}).raise_for_status()
     existing = detail()["letter_id"]
     advance("awaiting_approval").raise_for_status()

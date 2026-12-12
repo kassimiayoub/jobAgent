@@ -506,13 +506,14 @@ export function ApplicationDetails({ id }: { id: string }) {
           {stages[row.status]}{row.location && " · " + row.location}
           {row.match_score == null ? "" : " · Match " + row.match_score + "/100"}
         </p>
+        <p>Apply on the original listing. Copy drafts and attach downloaded documents in your own email client.</p>
         {row.submitted && <p>Submission confirmed {new Date(row.submitted).toLocaleString()}</p>}
         {row.approval && <p>Package approved</p>}
         {row.analysis_state && row.analysis_state !== "current" && (
           <p>{row.analysis_state === "outdated" ? "Saved analysis is outdated." : "No current analysis."} <Link to={"/jobs/" + row.job_id}>Analyze internship</Link></p>
         )}
         {row.status === "preparing" && (
-          <p role="status">{dirty ? "Save edits to check readiness." : row.ready_for_review ? "Ready for review" : "Package needs information"}</p>
+          <p role="status">{dirty ? "Save edits to check readiness." : row.ready_for_review ? "Ready for review" : "Review eligibility and document warnings before applying"}</p>
         )}
         {row.warnings?.map((warning) => <p key={warning}>{warning}</p>)}
         {!!row.requirements_to_review?.length && <details>
