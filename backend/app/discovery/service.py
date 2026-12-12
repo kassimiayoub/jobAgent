@@ -59,7 +59,7 @@ def store_job(db, source, fields):
         )
     old = db.scalar(select(Job).where(or_(*keys)).order_by(Job.id).limit(1))
     if old:
-        if source != "manual":
+        if source not in {"manual", "linkedin-manual", "indeed-manual"}:
             old.skills, old.priority = fields["skills"], fields["priority"]
         return old, False
     job = Job(source=source, **fields)
@@ -118,17 +118,21 @@ class Discovery:
                 row.status, row.current = status, None
                 event(db, "Discovery search " + status)
 
-    async def stop(self):
+    async def stop(self, status="cancelled"):
         if self.task and not self.task.done():
             task, key = self.task, self.active
+            self.finish(key, status)
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
-            self.finish(key, "cancelled")
 
     async def run(self, key, cfg, skills):
-        pending = cfg.combinations()
-        total = len(pending)
-        failures = 0
+        units = list(dict.fromkeys(cfg.combinations()))
+        with Session(self.engine) as db:
+            reports = db.get_one(Search, key).reports
+        done = {(item["source"], item["keyword"], item["location"]) for item in reports}
+        pending = [unit for unit in units if unit not in done]
+        total = len(units)
+        failures = sum("error" in item for item in reports)
         retried = set()
         found = {source: set() for source in cfg.sources}
         try:
@@ -223,7 +227,7 @@ class Discovery:
             self.finish(key, "cancelled")
             raise
         except Exception:
-            self.finish(key, "failed")
+            self.finish(key, "partial" if len(pending) < total else "failed")
 
     def start(self, key, cfg, skills):
         self.active = key

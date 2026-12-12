@@ -27,7 +27,7 @@ PACKAGE_EVENT = "Agent prepared package"
 def candidates(db, policy):
     cutoff = datetime.now(ZoneInfo(policy.timezone)).date() - timedelta(days=policy.max_age)
     query = select(Job).where(
-        Job.priority > 0, Job.state != "dismissed", Job.published >= cutoff,
+        Job.priority > 0, Job.state != "dismissed", Job.published >= cutoff, func.length(func.trim(Job.description)) > 0,
         ~select(Application.id).where(Application.job_id == Job.id).exists(),
     )
     if policy.cross_location_fallback:
@@ -130,6 +130,8 @@ async def execute(ctx, task):
     ctx.check(task)
     if task == "discovery":
         incomplete = False
+        paused = False
+        completed_queries = 0
         if not policy.presets:
             ctx.note("No saved searches selected.")
         for preset_id in dict.fromkeys(policy.presets):
@@ -143,28 +145,37 @@ async def execute(ctx, task):
                 ctx.increment("planned_searches")
                 ctx.note(f"Search #{preset_id}: {len(cfg.combinations())} source queries.")
                 continue
-            run = await discovery.start(cfg, request)
+            run = discovery.enqueue(cfg, request, resume=True)
             key = run["id"]
             runner = state.discovery
             search_task = runner.task
             # A queued provider may be cooling for hours. Yield the executor after five minutes.
             deadline = asyncio.get_running_loop().time() + 300
+            budget_expired = False
             try:
                 while not search_task.done():
                     ctx.check(f"Searching configuration {preset_id} · source cooldowns respected")
                     if asyncio.get_running_loop().time() >= deadline:
+                        budget_expired = True
                         break
                     await asyncio.wait({search_task}, timeout=.5)
             finally:
                 if runner.active == key and not runner.task.done():
-                    await runner.stop()
+                    await runner.stop("paused" if budget_expired else "cancelled")
             with Session(state.engine) as db:
                 search = db.get_one(Search, key)
                 added = sum(r["added"] for r in search.reports)
-                incomplete |= search.status != "completed"
-            ctx.increment("discovered", added)
-        if incomplete:
-            raise HTTPException(503, "Inspect discovery history and source cooldowns.")
+                completed_queries += sum("error" not in r for r in search.reports)
+                paused |= search.status == "paused"
+                incomplete |= search.status not in {"completed", "paused"}
+            ctx.increment("discovered", added - run["initial"])
+        if paused or incomplete:
+            ctx.partial = paused or completed_queries > 0
+            ctx.deferred = paused
+            ctx.note("Discovery reached its time budget. Unfinished queries will resume." if paused
+                     else "Discovery provider failure. See source errors in discovery history.")
+            if not ctx.partial:
+                raise HTTPException(502, "Discovery providers failed.")
     elif task == "analysis":
         with Session(state.engine) as db:
             ids = list(db.scalars(candidates(db, policy).with_only_columns(Job.id).where(or_(

@@ -123,7 +123,7 @@ export function JobDetails({ id }: { id: string }) {
       )}
       <h3>Job description</h3>
       <p style={{ whiteSpace: "pre-wrap" }}>
-        {job.description || "The source supplied no description."}
+        {job.description || "Incomplete listing. Open the original posting and paste its description using Import a job URL."}
       </p>
     </Card>
   )
@@ -354,7 +354,7 @@ function ManualImport() {
   const [open, setOpen] = useState(false)
   const save = useMutation({
     mutationFn: (body: Record<string, FormDataEntryValue>) =>
-      discover<{ id: number; created: boolean }>("/jobs/manual", body),
+      discover<{ id: number; created: boolean }>("/jobs/manual", { ...body, published: body.published || null }),
     onSuccess: () => client.invalidateQueries({ queryKey: ["discovery"] }),
   })
   return (
@@ -391,8 +391,9 @@ function ManualImport() {
               Location (optional)
               <input name="location" maxLength={200} />
             </label>
+            <label>Publication date (optional)<input type="date" name="published" /></label>
             <label>
-              Description (optional)
+              Description (paste the listing when available)
               <textarea name="description" maxLength={20000} />
             </label>
           </div>
@@ -523,6 +524,11 @@ export function Discovery() {
               queries{r.current && " · " + r.current}
             </p>
             <RunSources run={r} />
+            {["paused", "interrupted"].includes(r.status) &&
+              <button disabled={cancel.isPending} onClick={() => cancel.mutate({ path: "/searches/" + r.id + "/resume", body: {} })}>
+                Resume unfinished queries
+              </button>}
+
             {r.status === "running" && (
               <button
                 disabled={cancel.isPending}

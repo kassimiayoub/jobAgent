@@ -55,6 +55,8 @@ class Context:
         self.engine = app.state.engine
         self.key, self.policy, self.dry = key, policy, dry
         self.skipped = False
+        self.partial = False
+        self.deferred = False
 
     def check(self, step):
         with write(self.engine) as db:
@@ -175,6 +177,8 @@ class Scheduler:
                 ctx.check("Finished")
                 if failed:
                     outcome, message = "failed", "Review the following steps: " + ", ".join(failed)
+                elif ctx.partial:
+                    outcome = "partial"
                 elif ctx.skipped and task != "workflow":
                     outcome = "skipped"
             except Stopped:
@@ -200,6 +204,8 @@ class Scheduler:
                         clock.failures += 1
                     retry = scheduled and outcome == "failed" and clock.failures in (1, 2)
                     clock.due = timestamp() + (60*clock.failures if retry else policy.intervals[task]*60)
+                    if ctx.deferred and task == "discovery":
+                        clock.due = min(clock.due, timestamp() + 300)
                     if clock.failures > 2:
                         clock.failures = 0
                 compact_history(db)

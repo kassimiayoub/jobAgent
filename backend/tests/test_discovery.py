@@ -436,3 +436,35 @@ def test_query_api_dispatch_and_retry_after(client, monkeypatch):
         ("backend", "Remote"),
     ]
     assert sum(r["distinct"] for r in run["reports"]) == 1
+
+
+def test_discovery_resumes_unfinished_units_without_replaying_completed_queries(client):
+    from datetime import UTC, datetime
+
+    cfg = Config(sources=["arbeitnow"], keywords=["Stage PFE","backend"], locations=["Morocco"])
+    completed = {"source":"arbeitnow","keyword":"Stage PFE","location":"Morocco","added":0}
+    with Session(client.app.state.engine) as db, db.begin():
+        row = Search(started=datetime.now(UTC), config=cfg.model_dump(), reports=[completed], status="paused")
+        db.add(row)
+        db.flush()
+        key = row.id
+    calls = []
+    async def fetch(_, config):
+        calls.append(config.keyword)
+        return {"rows":[ROW]}
+    client.app.state.discovery.fetch = fetch
+    assert client.post(f"{BASE}/searches/{key}/resume",json={}).raise_for_status().json()["id"] == key
+    result = finish(client)
+    assert result["status"] == "completed" and len(result["reports"]) == 2
+    assert calls == ["backend"]
+
+
+def test_manual_linkedin_lead_completes_existing_canonical_listing(client):
+    path = BASE + "/jobs/manual"
+    initial = client.post(path,json={"url":"https://www.linkedin.com/jobs/view/example-12345/?trackingId=secret"}).raise_for_status().json()
+    new = client.post(path,json={"url":"https://linkedin.com/jobs/view/12345", "title":"Backend internship",
+        "company":"Synthetic Lab","location":"Casablanca, Morocco","description":"Python API work.",
+        "published":datetime.now(UTC).date().isoformat()}).raise_for_status().json()
+    assert initial["id"] == new["id"] and not new["created"]
+    details = client.get(f"{BASE}/jobs/{initial['id']}").json()
+    assert details["description"] == "Python API work." and details["source"] == "linkedin-manual"

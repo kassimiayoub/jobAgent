@@ -1,6 +1,7 @@
 import hashlib
-from urllib.parse import urlsplit
-from datetime import UTC, datetime, timedelta
+from urllib.parse import parse_qs, urlsplit
+import re
+from datetime import UTC, date, datetime, timedelta
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -130,6 +131,7 @@ class ManualListing(BaseModel):
     company: str = Field(default="", max_length=200)
     location: str = Field(default="", max_length=200)
     description: str = Field(default="", max_length=20000)
+    published: date | None = None
 
     @field_validator("url")
     @classmethod
@@ -140,9 +142,26 @@ class ManualListing(BaseModel):
         return value
 
 
+def listing_identity(url):
+    parts = urlsplit(url)
+    host = parts.hostname or ""
+    if host == "linkedin.com" or host.endswith(".linkedin.com"):
+        match = re.fullmatch(r"/jobs/view/(?:[^/]+-)?([0-9]+)", parts.path.rstrip("/"))
+        if match:
+            key = match[1]
+            return f"https://www.linkedin.com/jobs/view/{key}", "linkedin-manual", key
+    if host == "indeed.com" or host.endswith(".indeed.com") or host in {"ma.indeed.com", "www.indeed.fr"}:
+        key = parse_qs(parts.query).get("jk", [""])[0]
+        if parts.path == "/viewjob" and re.fullmatch(r"[a-fA-F0-9]{8,32}", key):
+            return f"https://www.indeed.com/viewjob?jk={key.lower()}", "indeed-manual", key.lower()
+    return canonical_url(url), "manual", None
+
+
 @router.post("/jobs/manual")
 def manual_import(body: ManualListing, request: Request):
-    url = canonical_url(body.url)
+    url, source, external_id = listing_identity(body.url)
+    if body.published and body.published > datetime.now(UTC).date():
+        raise HTTPException(422, "Enter a publication date on or before today.")
     title = body.title.strip() or urlsplit(url).hostname
     company, location = body.company.strip(), body.location.strip()
     identity = "\x1f".join(map(fold, (title, company, location))) if company else url
@@ -150,18 +169,18 @@ def manual_import(body: ManualListing, request: Request):
         db.execute(text("BEGIN IMMEDIATE"))
         job, created = store_job(
             db,
-            "manual",
+            source,
             dict(
                 title=title,
                 company=company,
                 location=location,
                 description=body.description,
                 original_description=body.description,
-                published=None,
+                published=body.published,
                 priority=relevance_priority(title, body.description),
                 skills=[],
                 identity=hashlib.sha256(identity.encode()).hexdigest(),
-                external_id=None,
+                external_id=external_id,
                 url=body.url,
                 listing_url=url,
                 canonical_url=url,
@@ -169,28 +188,51 @@ def manual_import(body: ManualListing, request: Request):
         )
         if created:
             event(db, "Manual job link saved")
+        elif not job.description.strip() and body.description.strip():
+            job.description = job.original_description = body.description
+            job.title, job.company, job.location = title, company or job.company, location or job.location
+            job.published = body.published or job.published
+            job.priority = relevance_priority(job.title, job.description)
+            event(db, "Incomplete job listing supplemented")
         return {"id": job.id, "created": created}
 
 
 @router.post("/searches", status_code=202)
 async def start(config: Config, request: Request):
+    return enqueue(config, request)
+
+
+def enqueue(config: Config, request: Request, *, resume=False, search_id=None):
     try:
         with Session(request.app.state.engine) as db, db.begin():
             _, skills, _ = preferences(db)
-            row = Search(
-                started=datetime.now(UTC),
-                config=config.model_dump(),
-                reports=[],
-                status="running",
-            )
-            db.add(row)
+            previous = db.scalars(select(Search).order_by(Search.id.desc()).limit(25)) if resume else ()
+            row = db.get(Search, search_id) if search_id else next((item for item in previous if item.config == config.model_dump()), None)
+            if search_id and (not row or row.status not in {"interrupted", "paused"}):
+                raise HTTPException(409, "Search is no longer resumable.")
+            if not row or row.status not in {"interrupted", "paused"}:
+                row = Search(started=datetime.now(UTC), config=config.model_dump(), reports=[], status="running")
+                db.add(row)
+            else:
+                row.status = "running"
+            initial = sum(report["added"] for report in row.reports)
             db.flush()
             key = row.id
             event(db, "Discovery search started")
     except IntegrityError:
         raise HTTPException(409, "A search is already running") from None
     request.app.state.discovery.start(key, config, skills)
-    return {"id": key}
+    return {"id": key, **({"initial":initial} if resume else {})}
+
+
+@router.post("/searches/{key}/resume", status_code=202)
+async def resume(key: int, request: Request):
+    with Session(request.app.state.engine) as db:
+        row = db.get(Search, key)
+        if not row:
+            raise HTTPException(404, "Search not found.")
+        config = Config.model_validate(row.config)
+    return enqueue(config, request, search_id=key)
 
 
 @router.post("/searches/{key}/cancel")
