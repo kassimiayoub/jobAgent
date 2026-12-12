@@ -2,7 +2,9 @@
 
 A local-first internship workspace for Fedora. The dashboard provides internship discovery, workspace activity and a verified professional profile with reviewed Markdown, CV and GitHub imports. Future modules have navigable empty states. No personal account setup is needed.
 
-## Start
+For daily local use, follow the [Fedora production setup](#fedora-production-service).
+
+## Development startup
 
 From the project root with Node 24, npm, uv and Python 3.12 installed:
 
@@ -204,3 +206,49 @@ Unlock **My profile**, then open **AI Agent**. Automation starts disabled. Selec
 - **Pause**, **Disable** and **Cancel current run** stop work at a checkpoint. A bounded provider request or document render already in progress may finish first. Completed documents stay available. Preparation reuses current document versions and leaves existing applications under owner control.
 - Gmail and Calendar schedules synchronize one bounded batch per run. Inbox and Interviews retain the review steps. Telegram uses its existing authorized outbox and category preferences. In scheduled modes, the reminders and notifications schedules control collection. In standalone or manual mode the independently enabled bot retains its normal polling behavior.
 - The backend must be running for schedules to execute. After a restart overdue tasks coalesce into one run each. Scheduled failures retry after one and two minutes before returning to the configured interval. Check **Internship discovery → Search history** for provider failures and cooldowns. Each saved search has a five-minute automation budget; narrow lengthy searches or run them manually.
+
+## Fedora production service
+
+From this checkout, with the development server stopped and Node, npm, uv and Python 3.12 installed:
+
+```sh
+./scripts/jobagent setup
+./scripts/jobagent start
+```
+
+Open [the production dashboard](http://127.0.0.1:8000/) or select **JobAgent** from the Fedora application menu after starting the service. The launcher opens the default browser. Setup builds the frontend, migrates the workspace and installs the current user's unit, launcher and icon. Production uses one loopback FastAPI worker and serves the dashboard and WebSocket from the same origin. The development server remains available through `./scripts/dev` when production is stopped.
+
+| Action | Command |
+| --- | --- |
+| Stop or restart | `./scripts/jobagent stop` or `./scripts/jobagent restart` |
+| Status and recent logs | `./scripts/jobagent status` and `./scripts/jobagent logs` |
+| Follow logs | `./scripts/jobagent logs -f` |
+| CPU, memory and process counts | `./scripts/jobagent resources` |
+| Enable or disable startup at login | `./scripts/jobagent enable` or `./scripts/jobagent disable` |
+| Apply an updated local checkout | `./scripts/jobagent update` |
+| Remove the user service and launcher | `./scripts/jobagent uninstall` |
+
+Closing the browser leaves the service running. During suspend or power-off, scheduled work and notifications wait. Overdue schedules coalesce when the backend runs again. Without lingering, Fedora can stop the user manager when the last session ends. The service uses systemd's restart rate limit and hands shutdown to the workflow checkpoint logic before its stop timeout. Logs use Fedora's journal retention and unit rate limits. The latest 500 finished scheduler executions retain individual detail. Older counts are rolled up. Profile data, applications, approval history, documents and integration deduplication records are retained.
+
+For an update, stop JobAgent and create a backup before changing the checkout. After selecting the new revision, run `./scripts/jobagent update` and start the service if it was stopped before updating. A failed update leaves a previously running service stopped. Updates fetch locked dependencies as needed and never pull or switch Git revisions. Uninstall preserves the checkout and workspace. To move the checkout, uninstall the old unit first, move the project and rerun setup.
+
+If port 8000 is occupied, stop the development server or identify the listener with `ss -ltnp 'sport = :8000'`. JobAgent leaves existing listeners alone. After fixing repeated startup failures, run `systemctl --user reset-failed jobagent.service` and start again. If the user bus is unavailable, run management commands from a logged-in Fedora session. If Ollama is unavailable, the scheduler can still use deterministic matching. Set `JOBAGENT_MATCH_PROVIDER=rules` in `.env` for rules-only operation or use the existing Ollama service with `JOBAGENT_MATCH_MODEL=qwen3:0.6b`. Restart JobAgent after changing the environment.
+
+Owner setup remains required for [Gmail OAuth](#gmail-setup-and-recruiter-communication), [Google Calendar OAuth](#google-calendar-setup), and [Telegram](#telegram-bot-setup). Then choose [execution modes and schedules](#autonomous-preparation) in AI Agent. Fresh workspaces start with automation disabled.
+
+### Private backups and restore
+
+Stop JobAgent and the development server before workspace maintenance. The workspace lock keeps the database and generated documents consistent during snapshot creation and restore. Use the configured workspace directory from `.env` and leave its permissions at 0700.
+
+```sh
+./scripts/jobagent stop
+./scripts/jobagent backup create
+./scripts/jobagent backup list
+./scripts/jobagent backup validate BACKUP-NAME
+./scripts/jobagent backup restore BACKUP-NAME
+./scripts/jobagent start
+```
+
+Snapshots under `data/backups/` contain an SQLite online-backup copy, generated files and a checksum manifest. The database includes verified profile facts, source uploads, saved opportunities, packages, approvals, settings and retained scheduler history. Validation checks checksums, SQLite integrity, foreign keys and document references. Restore requires typing the snapshot name, verifies schema compatibility and saves a safety snapshot before replacement. If a restore is interrupted, validate and restore the original snapshot again or choose the safety snapshot. The backend stays blocked while recovery is pending. If the existing workspace fails validation, restore preserves its original files in a private `damaged-*` directory for recovery. Backups from older schemas require the matching checkout for restore, then a normal update. Keep selected snapshots on an encrypted local drive if you need protection from disk failure. Remove obsolete backup directories manually once newer copies have been validated.
+
+The workspace backup excludes `profile.key`, Google client files and tokens under `gmail/` and `calendar/`, and `telegram/token`. To back them up, copy them separately to encrypted, owner-only local storage while the service is stopped, retaining 0700 directories and 0600 files. You can also reconnect accounts from Settings. Restore turns agent automation and Telegram polling off, and cancels pending scheduler and Telegram work. Reconcile Gmail Sent, Calendar and Telegram with any activity that took place after the snapshot before resuming automation or approving actions.

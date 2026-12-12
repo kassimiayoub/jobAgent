@@ -1,5 +1,6 @@
 """Bounded event summaries. Never include profile fields, email bodies or document text."""
 
+import os
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -13,7 +14,7 @@ from app.discovery.rules import freshness
 from app.gmail.models import Mailbox, Message
 from app.telegram.models import Delivery
 
-LOCAL = "http://127.0.0.1:5173"
+LOCAL = "http://127.0.0.1:" + ("8000" if os.getenv("JOBAGENT_PRODUCTION") == "1" else "5173")
 CATEGORY_BY_PREFIX = {
     "job": "jobs", "match": "high_match", "prepared": "packages", "approval": "packages",
     "recruiter": "recruiters", "invitation": "invitations", "reminder": "reminders",

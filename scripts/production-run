@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+umask 077
+if [[ -f .env ]]; then
+  set -a
+  source ./.env
+  set +a
+fi
+export PYTHONPATH="$PWD/backend"
+exec backend/.venv/bin/python -m app.production

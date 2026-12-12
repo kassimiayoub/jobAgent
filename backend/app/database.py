@@ -24,7 +24,15 @@ class Activity(Base):
 def make_engine(directory: Path | None = None):
     directory = directory or Path(os.getenv("JOBAGENT_DATA_DIR", DEFAULT_DATA))
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-    engine = create_engine(URL.create("sqlite", database=str(directory / "workspace.sqlite3")),
+    database = directory / "workspace.sqlite3"
+    if not database.exists():
+        try:
+            fd = os.open(database, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        except FileExistsError:
+            pass
+        else:
+            os.close(fd)
+    engine = create_engine(URL.create("sqlite", database=str(database)),
                            connect_args={"timeout": 5}, pool_size=2, max_overflow=0)
 
     @event.listens_for(engine, "connect")

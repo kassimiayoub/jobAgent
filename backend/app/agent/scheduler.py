@@ -1,11 +1,9 @@
-"""A single cooperative executor with SQLite checkpoints and an OS lifetime lock."""
+"""A single cooperative executor with SQLite checkpoints."""
 import asyncio
-import fcntl
-from pathlib import Path
 import time
 
 from fastapi import HTTPException, Request
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from app.agent.models import Clock, Control, INTERVALS, Policy, Run
@@ -24,6 +22,27 @@ def allowed(policy, task, scheduled):
     if policy.mode == "manual" and scheduled:
         return False
     return task != "preparation" or policy.mode != "assisted"
+
+
+HISTORY_LIMIT = 500
+
+
+def compact_history(db):
+    """Keep recent diagnostics and fold older counts into a single row."""
+    terminal = Run.status.not_in(("queued", "running", "rollup"))
+    cutoff = db.scalar(select(Run.id).where(terminal).order_by(Run.id.desc()).offset(HISTORY_LIMIT).limit(1))
+    if cutoff is None:
+        return
+    prior = db.scalar(select(Run).where(Run.status == "rollup"))
+    totals = dict(prior.counts) if prior else {}
+    for dry, counts in db.execute(select(Run.dry, Run.counts).where(terminal, Run.id <= cutoff)):
+        if not dry:
+            for key, count in counts.items():
+                totals[key] = totals.get(key, 0) + count
+    keep = prior or db.get_one(Run, cutoff)
+    keep.status, keep.counts, keep.dry = "rollup", totals, False
+    db.flush()
+    db.execute(delete(Run).where(terminal, Run.id <= cutoff))
 
 
 class Stopped(Exception):
@@ -66,12 +85,6 @@ class Scheduler:
         self.wake = asyncio.Event()
         self.closing = False
         self.task = None
-        self.lock = (Path(self.engine.url.database).parent / "agent.lock").open("a")
-        try:
-            fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            self.lock.close()
-            raise RuntimeError("Another JobAgent backend owns this workspace.") from None
 
     def start(self):
         with write(self.engine) as db:
@@ -86,6 +99,7 @@ class Scheduler:
                 run.status, run.ended, run.detail = "interrupted", timestamp(), "Backend restarted; completed steps were retained."
                 if run.scheduled and not run.cancel:
                     db.get_one(Clock, run.task).due = timestamp()+60
+            compact_history(db)
         self.task = asyncio.create_task(self.loop())
 
     async def stop(self):
@@ -93,11 +107,8 @@ class Scheduler:
         with write(self.engine) as db:
             db.execute(update(Run).where(Run.status == "running").values(cancel=True))
         self.wake.set()
-        try:
-            if self.task:
-                await self.task
-        finally:
-            self.lock.close()
+        if self.task:
+            await self.task
 
     def queue(self, db, task, dry, scheduled=False):
         if db.scalar(select(Run.id).where(Run.status.in_(["queued", "running"])).limit(1)):
@@ -191,4 +202,5 @@ class Scheduler:
                     clock.due = timestamp() + (60*clock.failures if retry else policy.intervals[task]*60)
                     if clock.failures > 2:
                         clock.failures = 0
+                compact_history(db)
             await asyncio.sleep(0)

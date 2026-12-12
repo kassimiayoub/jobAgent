@@ -38,7 +38,7 @@ def status(request: Request):
     with Session(state.engine) as db:
         control = db.get_one(Control, 1)
         policy = Policy.model_validate(control.policy)
-        rows = db.scalars(select(Run).order_by(Run.id.desc()).limit(30))
+        rows = db.scalars(select(Run).where(Run.status != "rollup").order_by(Run.id.desc()).limit(30))
         runs = [{k: getattr(r, k) for k in ("id", "task", "status", "step", "detail", "counts", "dry", "started", "ended")} for r in rows]
         clocks = [dict(task=c.task, due=c.due if control.state == "enabled" and allowed(policy, c.task, True) else None,
                        success=c.success, retries=c.failures) for c in db.scalars(select(Clock))]

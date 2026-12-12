@@ -1,5 +1,6 @@
 import asyncio
 import secrets
+import re
 from threading import Lock
 from app.gmail.google import Google
 from app.calendar.google import CalendarGoogle
@@ -20,7 +21,9 @@ from sqlalchemy import select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from starlette.middleware.trustedhost import TrustedHostMiddleware
-from starlette.responses import JSONResponse
+from starlette.responses import FileResponse, JSONResponse
+from starlette.staticfiles import StaticFiles
+from app.workspace import data_path, workspace_lock, private
 
 from app.profile.access import access_key
 from app.profile.api import router
@@ -50,36 +53,43 @@ class Entry(BaseModel):
     created_at: datetime
 
 
-def create_app(directory: Path | None = None) -> FastAPI:
+def create_app(directory: Path | None = None, *, frontend: Path | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        app.state.engine = make_engine(directory)
-        app.state.profile_key = access_key(Path(app.state.engine.url.database).parent)
-        app.state.gmail = Google(Path(app.state.engine.url.database).parent)
-        app.state.gmail_ops = Lock()
-        app.state.calendar = CalendarGoogle(Path(app.state.engine.url.database).parent)
-        app.state.calendar_ops = Lock()
-        app.state.document_lock = asyncio.Lock()
-        app.state.import_lock = asyncio.Lock()
-        app.state.provider = Ollama()
-        app.state.match_job = app.state.match_error = None
-        app.state.suggestion_lock = asyncio.Lock()
-        app.state.browser_session = secrets.token_urlsafe(32)
-        app.state.agent = Scheduler(app)
-        app.state.discovery = Discovery(app.state.engine)
-        app.state.telegram = TelegramWorker(app.state)
-        app.state.agent.start()
-        app.state.telegram.start()
-        try:
-            with Session(app.state.engine) as session, session.begin():
-                session.add(Activity(message="Workspace service started", created_at=datetime.now(UTC)))
-            yield
-        finally:
-            await app.state.agent.stop()
-            await app.state.telegram.stop()
-            await app.state.discovery.stop()
-            app.state.engine.dispose()
+        workspace = (directory or data_path()).resolve()
+        with workspace_lock(workspace):
+            for filename in ("workspace.sqlite3", "documents"):
+                path = workspace / filename
+                if path.exists() or path.is_symlink():
+                    private(path, directory=filename == "documents")
+            app.state.engine = make_engine(workspace)
+            app.state.profile_key = access_key(Path(app.state.engine.url.database).parent)
+            app.state.gmail = Google(Path(app.state.engine.url.database).parent)
+            app.state.gmail_ops = Lock()
+            app.state.calendar = CalendarGoogle(Path(app.state.engine.url.database).parent)
+            app.state.calendar_ops = Lock()
+            app.state.document_lock = asyncio.Lock()
+            app.state.import_lock = asyncio.Lock()
+            app.state.provider = Ollama()
+            app.state.match_job = app.state.match_error = None
+            app.state.suggestion_lock = asyncio.Lock()
+            app.state.browser_session = secrets.token_urlsafe(32)
+            app.state.agent = Scheduler(app)
+            app.state.discovery = Discovery(app.state.engine)
+            app.state.telegram = TelegramWorker(app.state)
+            app.state.agent.start()
+            app.state.telegram.start()
+            try:
+                with Session(app.state.engine) as session, session.begin():
+                    session.add(Activity(message="Workspace service started", created_at=datetime.now(UTC)))
+                yield
+            finally:
+                await app.state.agent.stop()
+                await app.state.telegram.stop()
+                await app.state.discovery.stop()
+                app.state.engine.dispose()
 
+    origins = ORIGINS if frontend is None else [origin for origin in ORIGINS if origin.endswith(":8000")]
     app = FastAPI(title="JobAgent", version="0.1.0", lifespan=lifespan)
     app.include_router(router)
     app.include_router(agent_router)
@@ -90,12 +100,12 @@ def create_app(directory: Path | None = None) -> FastAPI:
     app.include_router(matching_router)
     app.include_router(document_router)
     app.include_router(applications_router)
-    app.add_middleware(CORSMiddleware, allow_origins=ORIGINS, allow_methods=["GET"])
+    app.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["GET"])
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=HOSTS)
 
     @app.middleware("http")
     async def check_origin(request: Request, call_next):
-        if request.headers.get("origin") and request.headers["origin"] not in ORIGINS:
+        if request.headers.get("origin") and request.headers["origin"] not in origins:
             return JSONResponse({"detail": "Unexpected browser origin"}, status_code=403)
         if request.headers.get("sec-fetch-site") == "cross-site":
             return JSONResponse({"detail": "Cross-site request blocked"}, status_code=403)
@@ -143,7 +153,8 @@ def create_app(directory: Path | None = None) -> FastAPI:
 
     @app.websocket("/api/events")
     async def events(socket: WebSocket):
-        if socket.headers.get("origin") not in ORIGINS:
+        if (socket.headers.get("origin") not in origins
+                or socket.headers.get("sec-fetch-site") == "cross-site"):
             await socket.close(code=1008)
             return
         await socket.accept()
@@ -161,6 +172,19 @@ def create_app(directory: Path | None = None) -> FastAPI:
                     continue
         except WebSocketDisconnect:
             pass
+
+    if frontend is not None:
+        app.mount("/assets", StaticFiles(directory=frontend / "assets"), name="assets")
+
+        @app.get("/{path:path}", include_in_schema=False)
+        @app.head("/{path:path}", include_in_schema=False)
+        def dashboard(path: str):
+            if not re.fullmatch(
+                r"(?:|profile|discovery|applications|cv-studio|inbox|interviews|agent|activity|settings"
+                r"|(?:jobs|applications)/[0-9]+)/?", path
+            ):
+                raise HTTPException(404)
+            return FileResponse(frontend / "index.html", headers={"Cache-Control": "no-cache"})
 
     return app
 

@@ -1,0 +1,20 @@
+[Unit]
+Description=JobAgent local workspace
+StartLimitIntervalSec=300
+StartLimitBurst=3
+
+[Service]
+Type=exec
+ExecStart=:@RUNNER@
+Restart=on-failure
+RestartSec=10s
+TimeoutStopSec=210s
+KillMode=mixed
+UMask=0077
+NoNewPrivileges=yes
+SyslogIdentifier=jobagent
+LogRateLimitIntervalSec=30s
+LogRateLimitBurst=100
+
+[Install]
+WantedBy=default.target

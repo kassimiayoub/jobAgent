@@ -1,6 +1,6 @@
 # Project progress
 
-Phase 9 orchestration is complete. Google Calendar, Gmail and Telegram remain verified with mocked accounts. Phase 7 Gmail integration is implemented and tested with synthetic mailboxes. Phases 1 and 2 provide the local dashboard and verified profile, including reviewable Markdown, PDF and GitHub imports.
+Phase 10 Fedora production deployment is complete. Google Calendar, Gmail and Telegram remain verified with mocked accounts. Phase 7 Gmail integration is implemented and tested with synthetic mailboxes. Phases 1 and 2 provide the local dashboard and verified profile, including reviewable Markdown, PDF and GitHub imports.
 
 - Discovery supports saved French and English searches, keyword/location combinations, bounded public employer feeds, cooldowns, per-source counts and manual URL import. See [README.md](README.md#internship-discovery) for source decisions and operating limits.
 - The workspace schema is at `0014_agent`. The private pre-upgrade workspace backup is under `data/backups/`. The migration preserved existing records.
@@ -17,4 +17,7 @@ Phase 9 orchestration is complete. Google Calendar, Gmail and Telegram remain ve
 - Telegram supports opt-in private-chat polling, allowlisted read-only commands, configurable notifications, loopback review links and persistent delivery deduplication. Live bot setup remains pending.
 - Phase 9 adds an opt-in, single-executor scheduler and an AI Agent control center. Assisted mode shortlists evidence-backed opportunities. Autonomous preparation creates versioned documents and stops at owner review. Search sources and locations come from selected saved searches.
 - The complete synthetic discovery-to-review workflow passed, including duplicate handling, limits, dry run, cooldown cancellation, restart recovery, integration failures and notification deduplication. Final verification passed 86 backend and 16 frontend tests, lint, TypeScript, production build and Alembic schema comparison. The pre-migration backup and preservation check covered existing rows and document bytes.
-- Live account verification and comprehensive owner testing remain pending. Phase 10 deployment remains open.
+- Phase 10 serves the compiled frontend from one loopback backend. The Fedora user service and desktop launcher install through `./scripts/jobagent setup`. Offline maintenance uses the backend's workspace lock and validates private database and document snapshots before restoration.
+- Fedora verification used a temporary runtime-only unit and synthetic workspace. Start, restart, stop, duplicate prevention, direct Chrome navigation, production WebSocket, real CV rendering and backup restore passed. The service cgroup used about 76 MiB idle and peaked at 124 MiB rendering a synthetic CV, excluding Chrome and Ollama.
+- The complete suite passed 89 backend and 16 frontend tests, lint, TypeScript and the production build. The final targeted production suite passed four tests including damaged database recovery. Existing workspace data and credentials stayed outside verification.
+- Live account authorization, login-startup behavior in the owner's session and comprehensive manual testing remain pending.

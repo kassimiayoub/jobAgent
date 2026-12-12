@@ -213,13 +213,14 @@ class TelegramWorker:
                         delay = 2
                     else:
                         self.connected = False
+                        delay = None
                 except BotError as exc:
                     self.error, self.connected = str(exc), False
                     self.retry_at = max(self.retry_at, time.time() + (exc.retry_after or 15))
                 except Exception:
                     self.error, self.connected = "Telegram polling paused after a local or API error.", False
                     self.retry_at = max(self.retry_at, time.time() + 15)
-                if self.retry_at > time.time():
+                if delay is not None and self.retry_at > time.time():
                     delay = max(delay, min(30, self.retry_at - time.time()))
                 with suppress(TimeoutError):
                     await asyncio.wait_for(self.wake.wait(), timeout=delay)
