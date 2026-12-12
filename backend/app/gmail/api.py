@@ -393,7 +393,8 @@ def reply_subject(subject: str) -> str:
 
 @router.get("/compose")
 def compose(
-    request: Request, application_id: int | None = None, message_id: int | None = None
+    request: Request, application_id: int | None = None, message_id: int | None = None,
+    mode: Literal["application", "spontaneous", "follow_up"] = "application",
 ):
     owner = account(request)
     with Session(request.app.state.engine) as db:
@@ -433,6 +434,30 @@ def compose(
             app.contents["message"] if app else "",
             ("Candidature — " if app and app.contents["language"] == "fr" else "Application — ") + job.title if job else "",
         )
+        if mode != "application":
+            if not app or not job or m:
+                raise HTTPException(422, "Choose an application for this draft.")
+            french = app.contents["language"] == "fr"
+            closing = ("Cordialement," if french else "Kind regards,") + "\n" + app.contents["name"]
+            greeting = "Madame, Monsieur," if french else "Dear hiring team,"
+            if mode == "follow_up":
+                if not app.submitted:
+                    raise HTTPException(422, "Record the manual submission before drafting a follow-up.")
+                subject = ("Suivi de candidature — " if french else "Application follow-up — ") + job.title
+                paragraph = (f"Je me permets de revenir vers vous au sujet de ma candidature pour « {job.title} ». "
+                             "Je reste à votre disposition pour tout complément d’information."
+                             if french else f"I am following up on my application for {job.title}. "
+                             "I would be happy to provide any additional information.")
+            else:
+                subject = "Candidature spontanée — Stage" if french else "Internship inquiry"
+                employer = job.company.strip()
+                paragraph = (f"Je souhaite savoir si {employer} accueille actuellement des stagiaires. "
+                             "Je serais heureux d’échanger sur vos besoins et sur mon parcours."
+                             if french else f"I am writing to ask about internship opportunities at {employer}. "
+                             "I would welcome the opportunity to discuss how my background could support your team.")
+                if not employer:
+                    raise HTTPException(422, "Add the employer before drafting an internship inquiry.")
+            message = "\n\n".join((greeting, paragraph, closing))
         return dict(
             application_id=application_id,
             message_id=message_id,
@@ -442,7 +467,7 @@ def compose(
             attachments=[
                 d.id
                 for d in docs
-                if app and not m and d.id in (app.cv_id, app.letter_id)
+                if app and not m and mode == "application" and d.id in (app.cv_id, app.letter_id)
             ],
             documents=[metadata(d) for d in docs],
         )

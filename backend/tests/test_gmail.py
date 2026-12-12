@@ -207,3 +207,20 @@ def test_linkedin_alert_and_career_newsletter_are_not_interviews():
         match = inspect_message(msg, [])
         assert match["category"] == category
         assert bool(match["facts"]["interview_date_time"]) == (category == "interview")
+
+
+
+def test_manual_follow_up_requires_recorded_submission(client, monkeypatch):
+    from datetime import datetime, UTC
+    from sqlalchemy.orm import Session
+    from app.applications.models import Application
+
+    monkeypatch.setattr(client.app.state.gmail,"status",lambda: {"account":"test@example.test"})
+    key = client.post(BASE,json={"job_id":job(client,"Frontend internship")}).json()["id"]
+    route = G + f"/compose?application_id={key}"
+    assert client.get(route+"&mode=follow_up").status_code == 422
+    assert client.get(route+"&mode=spontaneous").raise_for_status().json()["subject"] == "Internship inquiry"
+    with Session(client.app.state.engine) as db, db.begin():
+        db.get(Application,key).submitted = datetime.now(UTC)
+    draft = client.get(route+"&mode=follow_up").raise_for_status().json()
+    assert "Frontend internship" in draft["body"] and not draft["attachments"] and not draft["recipients"]

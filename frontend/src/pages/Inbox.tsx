@@ -375,6 +375,7 @@ function Mailbox({ status }: { status: Status }) {
     mutationFn: () => gmail<{ added: number; scanned?: number; more: boolean }>("/sync", {}),
     onSettled: () => cache.invalidateQueries({ queryKey: ["gmail"] }),
   })
+  const [mode, setMode] = useState<"application" | "spontaneous" | "follow_up">("application")
   const start = useMutation({
     mutationFn: async ({
       message,
@@ -388,7 +389,7 @@ function Mailbox({ status }: { status: Status }) {
       const key = saved?.content.message_id ?? message?.id
       const application = saved?.content.application_id ?? app
       const data = await gmail<Content & { documents: Doc[] }>(
-        "/compose" + (key ? "?message_id=" + key : application ? "?application_id=" + application : ""),
+        "/compose" + (key ? "?message_id=" + key : application ? "?application_id=" + application + (saved ? "" : "&mode=" + mode) : ""),
       )
       const { documents, ...fields } = data
       open({
@@ -445,6 +446,14 @@ function Mailbox({ status }: { status: Status }) {
       <Card className="panel">
         <h2>Prepare application email</h2>
         <Apps value={app} change={chooseApp} />
+        <label>Draft type<select value={mode} onChange={event => {
+          const value = event.target.value
+          setMode(value === "spontaneous" || value === "follow_up" ? value : "application")
+        }}>
+          <option value="application">Advertised application</option>
+          <option value="spontaneous">Spontaneous inquiry</option>
+          <option value="follow_up">Follow-up after manual submission</option>
+        </select></label>
         <button disabled={!app || start.isPending} onClick={() => start.mutate({})}>
           Prepare email
         </button>
