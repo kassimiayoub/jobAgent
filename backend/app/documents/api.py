@@ -27,6 +27,7 @@ from app.documents.content import (
 from app.documents.models import Document
 from app.documents.knowledge import PreferenceEdit, WritingPreference, preference, retrieve
 from app.documents.render import render_pdf
+from app.documents.quality import layout_warnings, pdf_pages, public_text
 from app.profile.store import verified_entries
 from app.matching.rules import VERSION as MATCH_VERSION, evaluate
 from app.profile.languages import needs_language_review
@@ -44,7 +45,7 @@ def inputs(db, options):
     context = [job.title, job.company, job.location, job.description] if job else None
     checksum = hashlib.sha256(
         json.dumps(
-            ["document-v3", MATCH_VERSION, retrieve(job, options.language)["version"], preference(db).style, context, [r.model_dump() for r in records]], sort_keys=True
+            ["document-v4", MATCH_VERSION, retrieve(job, options.language)["version"], preference(db).style, context, [r.model_dump() for r in records]], sort_keys=True
         ).encode()
     ).hexdigest()
     return job, records, checksum
@@ -54,7 +55,7 @@ def metadata(row):
     return {
         k: getattr(row, k)
         for k in ("id", "version", "kind", "language", "template", "job_id", "created")
-    } | {"pdf_available": row.kind == "cv" or bool(row.pdf_sha256)}
+    } | {"pdf_available": row.kind == "cv" or bool(row.pdf_sha256), "quality_issues": row.quality_issues or []}
 
 
 def root(request):
@@ -148,6 +149,9 @@ async def generate(options: Generation, request: Request):
             ):
                 raise HTTPException(422, "Select distinct verified profile entries")
             chosen = [indexed[i] for i in options.entries]
+            issues = []
+            if localization_review(chosen, options.language) and options.kind == "cv":
+                issues.append("Some verified descriptions need reviewed wording in this language.")
             if options.kind == "cv":
                 if not any(r.section == "name" for r in chosen):
                     raise HTTPException(422, "Select a verified name for the CV")
@@ -156,14 +160,27 @@ async def generate(options: Generation, request: Request):
                     raise HTTPException(422, "Select at least one CV section")
             else:
                 data = (options.draft or draft(options, chosen, job, style=preference(db).style)).encode()
+                if not public_text(data.decode()):
+                    raise HTTPException(422, "Remove private notes, unresolved placeholders and raw field separators.")
         directory = root(request)
         pdf = None
         if options.kind in {"cv", "letter"}:
             try:
                 if options.kind == "cv":
                     data = await render_pdf(payload, directory)
+                    pages = await pdf_pages(data)
+                    if len(pages) > 1 and not options.template.endswith("-compact"):
+                        compact = options.model_copy(update={"template": "engineeringresumes-compact"})
+                        shorter = await render_pdf(cv_data(compact, chosen, job), directory)
+                        shorter_pages = await pdf_pages(shorter)
+                        if len(shorter_pages) < len(pages):
+                            data, pages = shorter, shorter_pages
+                    issues.extend(layout_warnings(pages, options.kind))
                 else:
-                    pdf = await render_pdf({"letter": data.decode()}, directory)
+                    header = [record.value for section in ("name", "email", "phone")
+                              for record in chosen if record.section == section and public_text(record.value)]
+                    pdf = await render_pdf({"letter": data.decode(), "header": header}, directory)
+                    issues.extend(layout_warnings(await pdf_pages(pdf), options.kind))
             except (ValueError, TimeoutError, OSError):
                 raise HTTPException(
                     422,
@@ -199,6 +216,7 @@ async def generate(options: Generation, request: Request):
                     job_id=options.job_id,
                     created=datetime.now(UTC),
                     input_revision=revision,
+                    quality_issues=issues,
                     pdf_sha256=hashlib.sha256(pdf).hexdigest() if pdf else None,
                 )
                 write_file(path, data)

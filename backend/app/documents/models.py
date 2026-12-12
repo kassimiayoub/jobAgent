@@ -1,5 +1,5 @@
 from datetime import datetime
-from sqlalchemy import ForeignKey, UniqueConstraint
+from sqlalchemy import JSON, ForeignKey, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 from app.database import Base
 
@@ -20,3 +20,4 @@ class Document(Base):
     deleted: Mapped[bool] = mapped_column(default=False)
     input_revision: Mapped[str | None]
     pdf_sha256: Mapped[str | None]
+    quality_issues: Mapped[list | None] = mapped_column(JSON, nullable=True)

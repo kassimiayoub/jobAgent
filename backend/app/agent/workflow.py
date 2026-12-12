@@ -87,7 +87,10 @@ async def prepare_package(ctx, key):
         db.add(app)
         db.flush()
         applications.seed(db, app, job, request, selected=attached, language=policy.language)
-        if not missing(app):
+        issues = {issue for doc in attached.values() for issue in (doc.quality_issues or [])}
+        if issues:
+            app.notes += " " + " ".join(sorted(issues))
+        if not missing(app) and not issues:
             app.review_digest = applications.snapshot(db, app, request)[1]
             app.status = "awaiting_approval"
         record(db, app, PACKAGE_EVENT)

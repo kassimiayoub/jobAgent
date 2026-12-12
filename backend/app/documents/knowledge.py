@@ -38,7 +38,7 @@ def rules():
 
 def retrieve(job, language):
     data = rules()
-    title = fold(job.title) if job else ""
+    title = fold(job.title).replace("-", " ") if job else ""
     role = next((key for key, item in data["roles"].items() if any(word(term, title) for term in item["terms"])), None)
     return {
         "version": data["version"],

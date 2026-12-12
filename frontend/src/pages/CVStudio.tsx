@@ -18,6 +18,7 @@ type Document = {
   template: string
   job_id: number | null
   created: string
+  quality_issues?: string[]
 }
 
 function send(path: string, body: unknown) {
@@ -69,6 +70,7 @@ function Preview({ doc, pdf = doc.kind === "cv" }: { doc: Document; pdf?: boolea
   }, [doc.id, doc.kind, pdf])
   return (
     <div>
+      {doc.quality_issues?.map((issue) => <p key={issue} role="status">{issue}</p>)}
       <h3>
         {doc.kind.toUpperCase()} · {doc.language.toUpperCase()} · Version {doc.version}
       </h3>
@@ -203,7 +205,7 @@ export function CVStudio() {
     <main className="profile discovery">
       <WritingPreferences />
       <Card className="panel">
-        <h2>Create a document</h2>
+      <h2>Create a document</h2>
         <fieldset disabled={prepared.isPending || save.isPending}>
           <div className="discovery-fields">
             <label>

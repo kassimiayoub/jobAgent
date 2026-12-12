@@ -32,3 +32,30 @@ def test_structured_education_does_not_leak_import_format(client):
     draft = client.post("/api/profile/documents/draft", json={"kind":"letter","language":"fr"}).raise_for_status().json()
     assert "Formation en développement logiciel à Example School." in draft["draft"]
     assert "|" not in draft["draft"] and "Currently studying" not in draft["draft"]
+
+
+def test_role_fixtures_and_document_quality_checks(client):
+    from app.documents.quality import layout_warnings, public_text
+    cases = {
+        "Backend internship": ("backend", "Python"),
+        "Frontend internship": ("frontend", "React"),
+        "Full-stack internship": ("full_stack", "TypeScript"),
+        "Systems programming internship": ("systems", "C++"),
+        "DevOps internship": ("devops", "Docker"),
+        "AI automation internship": ("ai", "pandas"),
+    }
+    save(client, "name", "Synthetic Candidate")
+    for skill in {skill for _, skill in cases.values()}:
+        save(client,"skill",skill)
+    for title, (role, skill) in cases.items():
+        key = job(client,title,f"Required: {skill}.")
+        for language in ("fr","en"):
+            options = {"job_id":key,"language":language,"kind":"email"}
+            draft = client.post("/api/profile/documents/draft",json=options).raise_for_status().json()
+            assert draft["knowledge"]["role"] == role
+            assert skill in draft["draft"] and public_text(draft["draft"])
+    assert layout_warnings(["Main content", "Spoken languages"], "cv")
+    assert not layout_warnings(["Single page"], "letter")
+    rejected = client.post("/api/profile/documents",json=options|{"revision":draft["revision"],"entries":draft["selected"],
+        "draft":"Private verification notes: unverified role."})
+    assert rejected.status_code == 422

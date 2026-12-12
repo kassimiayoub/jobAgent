@@ -136,7 +136,7 @@ def test_bilingual_documents_from_verified_contributions(client, tmp_path):
     for section, value, fields in [
         ("name", "Camille Exemple", {}),
         ("email", "camille@example.org", {}),
-        ("summary", long_summary, {"wording_fr": "Je documente les décisions de conception."}),
+        ("summary", long_summary, {"wording_fr": "Je documente les décisions de conception.", "wording_en": long_summary}),
         ("education", "Computer Science", {"institution": "Institut Exemple", "dates": "2024–2027", "wording_fr": "Étude des systèmes distribués."}),
         ("experience", "Software development intern", {"employer": "Example Lab", "dates": "2025", "wording_fr": "J’ai développé une API de suivi.", "responsibilities": "Developed a web API using JavaScript."}),
         ("language", "C++", {}),
@@ -208,3 +208,4 @@ def test_bilingual_documents_from_verified_contributions(client, tmp_path):
     assert "Subject: Application — Stage Développeur Web" in email["draft"]
     assert "Dear hiring team," in email["draft"] and "JavaScript" in email["draft"]
     assert len(email["draft"]) < len(letter_draft["draft"])
+    (tmp_path / "synthetic-application-email.txt").write_text(email["draft"], encoding="utf-8")

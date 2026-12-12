@@ -280,7 +280,8 @@ def detail(key: int, request: Request):
         analysis_state = "current" if job.match_key == match_key else "outdated" if job.analysis else "missing"
         analysis = job.analysis if analysis_state == "current" else evaluate(job, match_records)
         gaps = missing(app)
-        warnings = []
+        quality_warnings = sorted({issue for doc in selected_docs for issue in (doc.quality_issues or [])})
+        warnings = list(quality_warnings)
         if not app.letter_id:
             warnings.append("Generate or select a motivation letter PDF if the employer requests one.")
         for doc in selected_docs:
@@ -302,7 +303,7 @@ def detail(key: int, request: Request):
                 }
                 for doc in available.values()
             ],
-            "ready_for_review": app.status == "preparing" and not gaps,
+            "ready_for_review": app.status == "preparing" and not gaps and not quality_warnings,
             "analysis_state": analysis_state,
             "requirements_to_review": analysis["concerns"] + [
                 item for item in analysis["unknown"] if item.startswith("Verify ")

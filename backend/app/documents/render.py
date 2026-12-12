@@ -49,6 +49,11 @@ def worker():
             '#set text(font: "Libertinus Serif", size: 11pt)',
             '#set par(leading: 0.65em)',
         ]
+        for index, entry in enumerate(payload.get("header", [])):
+            literal = json.dumps(" ".join(entry.split()), ensure_ascii=False)
+            source.append(f'#text(weight: "bold", {literal}) #linebreak()' if index == 0
+                          else f"#text({literal}) #linebreak()")
+        source.append("")
         for index, line in enumerate(lines):
             if not line.strip():
                 source.append("")
