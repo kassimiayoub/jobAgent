@@ -128,7 +128,7 @@ def notification_events(db, cfg, cursor, now, gmail_owner, match_error, scope=No
                 continue
             label = "Review interview invitation" if message.category == "interview" else "Review technical test details"
             path, prefix = "/interviews", "invitation"
-        elif "recruiters" in settings and message.category not in {"unrelated", "uncertain", "confirmation"}:
+        elif "recruiters" in settings and message.category not in {"unrelated", "uncertain", "confirmation", "job_alert", "newsletter"}:
             label, path, prefix = "Recruiter response", "/inbox", "recruiter"
         else:
             continue

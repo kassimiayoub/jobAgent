@@ -67,7 +67,7 @@ def test_mail_workflow(client, directory, monkeypatch):
             "/messages/2":mail("Your application", "Thank you."),
         }[path]
     monkeypatch.setattr(google,"call",call)
-    assert c.post(G+"/sync").json() == {"added":2,"more":False}
+    assert c.post(G+"/sync").json() == {"added":2,"more":False,"scanned":3}
     assert c.post(G+"/sync").json()["added"] == 0
     ambiguous, invite = c.get(G+"/messages").json()
     assert ambiguous["application_id"] is None
@@ -174,11 +174,11 @@ def test_cursor_recovery_and_account_isolation(client, monkeypatch):
             expired.raise_for_status()
         return mail("Internship update", "More details to follow.")
     monkeypatch.setattr(google,"call",api)
-    assert client.post(G+"/sync").json() == {"added":1,"more":True}
+    assert client.post(G+"/sync").json() == {"added":1,"more":True,"scanned":1}
     assert client.get(G+"/status").json()["more"]
-    assert client.post(G+"/sync").json() == {"added":0,"more":False}
+    assert client.post(G+"/sync").json() == {"added":0,"more":False,"scanned":0}
     assert client.post(G+"/sync").status_code == 409
-    assert client.post(G+"/sync").json() == {"added":0,"more":True}
+    assert client.post(G+"/sync").json() == {"added":0,"more":True,"scanned":1}
     m = client.get(G+"/messages").json()[0]
     assert m["category"] == "uncertain"
 
@@ -193,3 +193,17 @@ def test_cursor_recovery_and_account_isolation(client, monkeypatch):
     account[0] = "owner@example.test"
     client.post(path+"/review",json={"category":"unrelated"}).raise_for_status()
     assert client.get(G+"/messages").json() == []
+
+
+
+def test_linkedin_alert_and_career_newsletter_are_not_interviews():
+    for subject, body, category in [
+        ("Alerte emploi : développeur", "Nouvelles offres à Rabat.", "job_alert"),
+        ("Conseils pour préparer votre entretien", "Découvrez les erreurs fréquentes.", "newsletter"),
+        ("Interview invitation", "We invite you on 2027-01-12 at 10:00 UTC+1.", "interview"),
+    ]:
+        msg = mail(subject, body)
+        msg["payload"]["headers"][0]["value"] = "LinkedIn <jobs-noreply@linkedin.com>"
+        match = inspect_message(msg, [])
+        assert match["category"] == category
+        assert bool(match["facts"]["interview_date_time"]) == (category == "interview")

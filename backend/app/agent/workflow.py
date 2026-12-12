@@ -214,6 +214,10 @@ async def execute(ctx, task):
                 await matching.analyze(key, request)
                 await prepare_package(ctx, key)
     elif task in {"gmail", "calendar"}:
+        if datetime.now(UTC).date().isoformat() >= "2027-02-01":
+            ctx.skipped = True
+            ctx.note("Scheduled Google Workspace access needs a supported agent access path.")
+            return
         integration = gmail if task == "gmail" else calendar
         status = integration.status(request)
         if not status.get("account") or (task == "calendar" and not status["calendar_id"]):
@@ -222,8 +226,16 @@ async def execute(ctx, task):
         elif ctx.dry:
             ctx.increment("planned_syncs")
         else:
-            result = await asyncio.to_thread(integration.sync, request)
-            ctx.increment("messages" if task == "gmail" else "events", result.get("added", result.get("updated", 0)))
+            for _ in range(2 if task == "gmail" else 1):
+                ctx.check(f"Synchronizing {task}")
+                result = await asyncio.to_thread(integration.sync, request)
+                ctx.increment("messages" if task == "gmail" else "events", result.get("added", result.get("updated", 0)))
+                if task == "gmail" and "scanned" in result:
+                    ctx.increment("mail_scanned", result["scanned"])
+                if not result.get("more"):
+                    break
+            if task == "gmail" and result.get("more"):
+                ctx.note("More mail remains for the next scheduled batch.")
     elif task in {"reminders", "notifications"}:
         worker = state.telegram
         cfg = worker.config()

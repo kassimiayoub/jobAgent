@@ -2,6 +2,7 @@ import html
 import re
 from email.utils import parseaddr
 from app.discovery.rules import fold, word
+from app.calendar.invitations import evidence
 
 RULES = {
     "rejection": r"regret to|unfortunately|not selected|other candidates|candidature non retenue|ne pas donner suite",
@@ -12,8 +13,48 @@ RULES = {
     "confirmation": r"application (?:received|confirmation)|received your application|candidature .*recue|reception de votre candidature",
     "response": r"your application|votre candidature|recruiter|recruteur",
 }
-CATEGORIES = [*RULES, "uncertain", "unrelated"]
+CATEGORIES = [*RULES, "job_alert", "newsletter", "uncertain", "unrelated"]
+ALERT = re.compile(r"\b(job alerts?|new jobs?|jobs matching|alerte[s]? emploi|nouvelles? offres?)\b")
+NEWS = re.compile(r"\b(newsletter|career advice|interview tips|interview questions|conseils? (?:carriere|pour|d.entretien)|preparer (?:un|votre) entretien)\b")
+INTERVIEW_INTENT = re.compile(
+    r"\b(invite|invitation|invitons|convoqu\w*|schedule|scheduled|planifi\w*|propos\w*|"
+    r"availability|available|disponib\w*|confirm\w*|pour votre candidature)\b"
+)
 
+
+def broadcast_category(sender, subject, excerpt, headers):
+    domain = parseaddr(sender)[1].rpartition("@")[2].casefold()
+    provider = any(domain == host or domain.endswith("." + host)
+                   for host in ("linkedin.com", "indeed.com", "indeed.fr"))
+    headline = fold(subject)
+    if provider and ALERT.search(headline):
+        return "job_alert"
+    recruiting = re.search(r"\b(?:career|carriere|interview|entretien|job|emploi|recrutement)\b", headline)
+    if ((provider or recruiting) and NEWS.search(headline)) or ((provider or headers.get("list-unsubscribe")) and NEWS.search(fold(excerpt))):
+        return "newsletter"
+    return None
+
+
+def has_interview_intent(subject, excerpt):
+    text = fold(subject + " " + excerpt)
+    return not NEWS.search(fold(subject)) and bool(re.search(RULES["interview"], text) and INTERVIEW_INTENT.search(text))
+
+
+
+
+def reply_draft(category, text, language=None):
+    french = language == "fr" or (language is None and bool(re.search(
+        r"\b(?:candidature|entretien|bonjour|merci|cordialement|stage)\b", fold(text))))
+    if category == "interview":
+        schedule = evidence(text)
+        if not schedule["timezones"]:
+            return ("Bonjour,\n\nMerci pour votre invitation. Pourriez-vous préciser le fuseau horaire de l’entretien ?\n\nCordialement,"
+                    if french else "Hello,\n\nThank you for the invitation. Could you confirm the time zone for the interview?\n\nKind regards,")
+    if category == "technical_test":
+        return ("Bonjour,\n\nMerci de m’avoir transmis les consignes du test technique. Je vais en prendre connaissance.\n\nCordialement,"
+                if french else "Hello,\n\nThank you for sending the technical assessment instructions. I will review them.\n\nKind regards,")
+    return ("Bonjour,\n\nJe vous remercie pour votre message.\n\nCordialement,"
+            if french else "Hello,\n\nThank you for your message.\n\nKind regards,")
 
 def inspect_message(raw, applications):
     headers = {
@@ -23,9 +64,11 @@ def inspect_message(raw, applications):
     subject = headers.get("subject", "")[:500]
     excerpt = html.unescape(raw.get("snippet", ""))[:1200]
     text = fold(subject + " " + excerpt)
+    broadcast = broadcast_category(sender, subject, excerpt, headers)
     matches = [
         category for category, pattern in RULES.items() if re.search(pattern, text)
-    ]
+        and (category != "interview" or has_interview_intent(subject, excerpt))
+    ] if not broadcast else []
     domain = parseaddr(sender)[1].partition("@")[2].lower().split(".")
     candidates = []
     for app, job in applications:
@@ -39,7 +82,8 @@ def inspect_message(raw, applications):
     precise = [c for c in candidates if c[3]]
     candidates = precise or candidates
     if (
-        not [c for c in matches if c not in ("rejection", "documents")]
+        not broadcast
+        and not [c for c in matches if c not in ("rejection", "documents")]
         and not re.search(
             r"internship|candidature|recruitment|stage pfe|recrutement|applicant|application|candidates|hiring|resume|curriculum vitae", text
         )
@@ -47,14 +91,14 @@ def inspect_message(raw, applications):
     ):
         return None
     specific = [c for c in matches if c != "response"]
-    category = (
+    category = broadcast or (
         specific[0]
         if len(specific) == 1
         else "uncertain"
         if len(specific) > 1 or not matches
         else matches[0]
     )
-    unique = candidates[0] if len(candidates) == 1 else None
+    unique = candidates[0] if not broadcast and len(candidates) == 1 else None
     months = (r"jan(?:uary|vier)?|feb(?:ruary)?|fevrier|mar(?:ch|s)?|apr(?:il)?|avril|may|mai|"
               r"juin|june?|juillet|july?|aug(?:ust)?|aout|sept(?:ember|embre)?|oct(?:ober|obre)?|"
               r"nov(?:ember|embre)?|dec(?:ember|embre)?")
@@ -69,6 +113,7 @@ def inspect_message(raw, applications):
     )
     message_id = headers.get("message-id", "")
     reference = message_id if re.fullmatch(r"<[^<>\s@]+@[^<>\s@]+>", message_id) and len(message_id) < 255 else ""
+    schedule = evidence(subject + " " + excerpt) if category in {"interview", "technical_test"} else {}
     return dict(
         sender=sender,
         subject=subject,
@@ -86,5 +131,6 @@ def inspect_message(raw, applications):
             interview_date_time=dates if category == "interview" else [],
             test_deadline=dates if category == "technical_test" else [],
             documents=list(dict.fromkeys(docs)),
+            schedule=schedule,
         ),
     )

@@ -45,6 +45,8 @@ type Preview = DraftRef & {
 }
 const categories = [
   "confirmation",
+  "job_alert",
+  "newsletter",
   "response",
   "interview",
   "technical_test",
@@ -370,7 +372,7 @@ function Mailbox({ status }: { status: Status }) {
     queryFn: () => gmail<Saved[]>("/drafts"),
   })
   const sync = useMutation({
-    mutationFn: () => gmail<{ added: number; more: boolean }>("/sync", {}),
+    mutationFn: () => gmail<{ added: number; scanned?: number; more: boolean }>("/sync", {}),
     onSettled: () => cache.invalidateQueries({ queryKey: ["gmail"] }),
   })
   const start = useMutation({
@@ -411,7 +413,7 @@ function Mailbox({ status }: { status: Status }) {
         </button>
         {sync.data && (
           <p>
-            {sync.data.added} new recruitment messages
+            {sync.data.added} new relevant messages{sync.data.scanned != null && ` · ${sync.data.scanned} scanned`}
             {sync.data.more ? " · More messages available" : ""}
           </p>
         )}

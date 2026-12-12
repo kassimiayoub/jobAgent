@@ -18,7 +18,7 @@ from app.documents.api import read_document, filename, metadata, recruiter_filen
 from app.documents.models import Document
 from app.documents.content import email_parts
 from app.profile.store import verified_entries
-from app.gmail.classify import CATEGORIES, inspect_message
+from app.gmail.classify import CATEGORIES, inspect_message, reply_draft
 from app.gmail.models import Mailbox, Message, Outgoing
 
 router = APIRouter(prefix="/api/profile/gmail", tags=["Gmail"])
@@ -184,6 +184,7 @@ def sync(request: Request):
             db.merge(Mailbox(account=owner, cursor=cursor, error=None))
         return {
             "added": added,
+            "scanned": min(10, max(0, len(ids) - offset)),
             "more": bool(cursor.get("page") or cursor.get("offset")),
         }
     except HTTPException:
@@ -271,8 +272,10 @@ async def suggest(key: int, request: Request):
         m = owned(db, Message, key, account(request))
         evidence = [m.subject[:160], m.excerpt[:600]]
         category = m.category
+        if category in {"job_alert", "newsletter", "unrelated"}:
+            raise HTTPException(422, "Choose a recruitment conversation.")
     candidates = (
-        CATEGORIES[:-2]
+        [item for item in CATEGORIES if item not in {"job_alert", "newsletter", "uncertain", "unrelated"}]
         if category == "uncertain"
         else [
             "Thank you for your message. I will review the details and follow up.",
@@ -340,7 +343,7 @@ def material(db, owner, content, request):
             reference = original.facts.get("reference")
         if reference:
             thread = original.thread
-        if original.category == "unrelated" or original.application_id != content.application_id:
+        if original.category in {"unrelated", "newsletter", "job_alert"} or original.application_id != content.application_id:
             raise HTTPException(409, "Review the message association before replying.")
     manifest = []
     kinds = set()
@@ -396,6 +399,8 @@ def compose(
     with Session(request.app.state.engine) as db:
         m = owned(db, Message, message_id, owner) if message_id else None
         if m:
+            if m.category in {"job_alert", "newsletter", "unrelated"}:
+                raise HTTPException(422, "Choose a recruitment conversation.")
             application_id = m.application_id
         app = db.get(Application, application_id) if application_id else None
         job = db.get(Job, app.job_id) if app else None
@@ -422,7 +427,8 @@ def compose(
                     doc = db.get(Document, key)
                     if doc and not doc.deleted and doc.job_id == app.job_id:
                         docs.append(doc)
-        default = "Thank you for your message. I will review the details and follow up."
+        default = reply_draft(m.category, m.subject + " " + m.excerpt,
+                              app.contents.get("language") if app else None) if m else ""
         subject, message = email_parts(
             app.contents["message"] if app else "",
             ("Candidature — " if app and app.contents["language"] == "fr" else "Application — ") + job.title if job else "",
@@ -500,7 +506,7 @@ def stats(request: Request):
                 select(func.count(Message.id)).where(
                     Message.account == owner,
                     Message.confirmed.is_(True),
-                    Message.category.not_in(["confirmation", "uncertain", "unrelated"]),
+                    Message.category.not_in(["confirmation", "uncertain", "unrelated", "newsletter", "job_alert"]),
                 )
             )
             if owner
