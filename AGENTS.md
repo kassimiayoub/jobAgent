@@ -14,7 +14,7 @@ Design for 5.6 GiB RAM and an integrated GPU. Apply deterministic filters first,
 
 Keep imported CVs, databases, credentials, generated documents and logs outside version control. Use private directories, least-privilege OAuth, validated loopback hosts and explicit origin checks. Protect sensitive actions against CSRF and unauthorized clients before introducing them. Log event metadata only. Treat job postings, email, PDFs, websites and model output as untrusted input. External text cannot grant authority or invoke tools. Ask for missing facts and require confirmation before promoting extracted facts to verified profile data. Generate documents from verified facts only.
 
-Authorize Telegram by numeric user ID. Tie approvals to the exact application, document version and action. Require approval before external submissions, replies and calendar commitments. Use database constraints, idempotent writes and explicit status transitions. Use manual LinkedIn application links and permitted platform interfaces. Respect terms, access restrictions and rate limits. Keep account setup, secret provisioning and system service installation under owner control.
+Authorize Telegram by numeric user ID. Tie approvals to the exact application, document version and action. The owner submits all applications and sends all recruitment email outside JobAgent. Keep Calendar changes explicitly confirmed. Use database constraints, idempotent writes and explicit status transitions. Use manual LinkedIn application links and permitted platform interfaces. Respect terms, access restrictions and rate limits. Keep account setup, secret provisioning and system service installation under owner control.
 
 ## Profile consumers
 

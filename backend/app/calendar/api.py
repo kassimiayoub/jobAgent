@@ -162,7 +162,7 @@ def status(request: Request):
 @router.post("/connect")
 def connect(request: Request):
     try:
-        return {"url": request.app.state.calendar.begin(False)}
+        return {"url": request.app.state.calendar.begin()}
     except Exception:
         raise HTTPException(422, "Install a private Google Desktop OAuth client file for Calendar.") from None
 

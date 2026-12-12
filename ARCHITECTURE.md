@@ -59,7 +59,7 @@ The protected profile API serves the Inbox and outbox. The desktop OAuth adapter
 
 Each mailbox has its own transactionally advanced history checkpoint. Sync requests process up to ten message details sequentially, retain bounded recruitment snippets and deduplicate by account and Gmail message ID. English and French rules propose classifications. Company, sender domain and role evidence suggest an application only when the candidate is unique. The local model may select from predefined suggestions on request. Classification review and application status transitions are separate user actions.
 
-A local outbox row binds its account, recipients, subject, body, reply context and versioned attachment hashes. Editing invalidates approval. The send endpoint checks approval, reconstructs the message from protected files, and commits a sending marker before contacting Gmail. Initial application emails must use the applications' approved attachment selections. An equivalent attempted send blocks replay across restarts. Failures after dispatch leave the outcome uncertain. The API preserves the existing application submission confirmation workflow.
+Local drafts keep account, recipients, subject, body and versioned attachment checksums for owner review. Historical outbox records remain readable. Gmail OAuth requests read-only scope and the adapter accepts only GET. The owner copies the draft, downloads attachments and sends in a separate mail client.
 
 ### Discovery and matching quality
 

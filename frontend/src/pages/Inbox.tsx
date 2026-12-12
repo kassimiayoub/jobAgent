@@ -8,7 +8,6 @@ import { application, type ApplicationRow } from "@/lib/applications"
 type Status = {
   configured: boolean
   account: string | null
-  sending: boolean
   pending: boolean
   error: string | null
   sync_error: string | null
@@ -113,7 +112,7 @@ export function GmailSettings() {
         <>
           <p>
             {status.data.account ?? "Disconnected"} ·{" "}
-            {status.data.sending ? "Sending authorized" : "Read access only when connected"}
+            Read-only access
           </p>
           {!status.data.configured && (
             <p>
@@ -130,12 +129,6 @@ export function GmailSettings() {
               onClick={() => action.mutate("/connect?permission=read")}
             >
               Connect read access
-            </button>
-            <button
-              disabled={!status.data.configured || !status.data.account || action.isPending}
-              onClick={() => action.mutate("/connect?permission=send")}
-            >
-              Authorize sending
             </button>
             <button
               disabled={(!status.data.account && !status.data.pending) || action.isPending}
@@ -253,40 +246,35 @@ function Composer({
   initial,
   saved,
   docs,
-  sending,
   close,
 }: {
   initial: Content
   saved?: DraftRef
   docs: Doc[]
-  sending: boolean
   close: () => void
 }) {
   const cache = useQueryClient()
   const [draft, setDraft] = useState(saved)
   const [content, edit] = useState(initial),
     [addresses, setAddresses] = useState(initial.recipients.join(", "))
-  const [preview, setPreview] = useState<Preview>(),
-    [approved, approve] = useState(false)
+  const [preview, setPreview] = useState<Preview>()
+  const download = useMutation({ mutationFn: async (file: { id: number; filename: string }) => {
+    const response = await profileRequest(`/documents/${file.id}/file?download=true${file.filename.endsWith(".pdf") ? "&format=pdf" : ""}`)
+    const url = URL.createObjectURL(await response.blob())
+    const link = document.createElement("a")
+    link.href = url
+    link.download = file.filename
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  } })
+  const clipboard = useMutation({ mutationFn: (text: string) => navigator.clipboard.writeText(text) })
   const action = useMutation({
-    mutationFn: async (step: string) => {
-      if (step === "preview") {
-        const result = await gmail<Preview>(draft ? `/drafts/${draft.id}/edit?revision=${draft.revision}` : "/drafts", {
-            ...content,
-            recipients: addresses.split(",").map((s) => s.trim()),
-          })
-        setPreview(result)
-        setDraft(result)
-        approve(false)
-      }
-      if (step === "approve" && preview) {
-        await gmail("/drafts/" + preview.id + "/approve", { digest: preview.digest, confirmed: true })
-        approve(true)
-      }
-      if (step === "send" && preview) {
-        await gmail("/drafts/" + preview.id + "/send", { digest: preview.digest, confirmed: true })
-        close()
-      }
+    mutationFn: async () => {
+      const result = await gmail<Preview>(draft ? `/drafts/${draft.id}/edit?revision=${draft.revision}` : "/drafts", {
+        ...content, recipients: addresses.split(",").map((s) => s.trim()).filter(Boolean),
+      })
+      setPreview(result)
+      setDraft(result)
     },
     onSettled: () => cache.invalidateQueries({ queryKey: ["gmail", "outbox"] }),
   })
@@ -341,7 +329,7 @@ function Composer({
       )}
       <div className="profile-actions">
         {!preview ? (
-          <button disabled={action.isPending} onClick={() => action.mutate("preview")}>
+          <button disabled={action.isPending} onClick={() => action.mutate()}>
             Save draft and preview
           </button>
         ) : (
@@ -349,30 +337,20 @@ function Composer({
             <button
               onClick={() => {
                 setPreview(undefined)
-                approve(false)
               }}
             >
               Edit new version
             </button>
-            {!approved ? (
-              <button disabled={action.isPending} onClick={() => action.mutate("approve")}>
-                Approve exact email
-              </button>
-            ) : (
-              <button
-                disabled={!sending || action.isPending}
-                onClick={() => {
-                  if (window.confirm("Send this approved email through Gmail now?"))
-                    action.mutate("send")
-                }}
-              >
-                Send approved email
-              </button>
-            )}
+            <button onClick={() => clipboard.mutate(content.subject + "\n\n" + content.body)}>Copy subject and message</button>
+            {preview.preview.files.map((file) => <button key={file.id} onClick={() =>
+              download.mutate(file)}>Download {file.filename}</button>)}
           </>
         )}
         <button onClick={close}>Close draft</button>
       </div>
+      {clipboard.isSuccess && <p>Copied for manual sending.</p>}
+      {clipboard.error && <ErrorLine error={clipboard.error} />}
+      {download.error && <ErrorLine error={download.error} />}
       {action.error && <ErrorLine error={action.error} />}
     </Card>
   )
@@ -476,7 +454,6 @@ function Mailbox({ status }: { status: Status }) {
           initial={compose.content}
           saved={compose.saved}
           docs={compose.docs}
-          sending={status.sending}
           close={() => open(undefined)}
         />
       )}

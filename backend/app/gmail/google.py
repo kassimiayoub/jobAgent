@@ -17,14 +17,12 @@ from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import Flow
 
 READ = "https://www.googleapis.com/auth/gmail.readonly"
-SEND = "https://www.googleapis.com/auth/gmail.send"
 BASE = "https://gmail.googleapis.com/gmail/v1/users/me"
 
 
 class Google:
     folder = "gmail"
     read_scopes = (READ,)
-    write_scopes = (READ, SEND)
 
     def identify(self, credentials):
         return self.call(credentials.token, "GET", "/profile")["emailAddress"]
@@ -56,14 +54,12 @@ class Google:
             return dict(
                 configured=(self.directory / "client.json").is_file(),
                 account=info.get("account"),
-                sending=set(self.write_scopes) <= set(info.get("scopes", [])),
                 pending=bool(self.pending),
                 error=self.error,
             )
 
-    def begin(self, send):
+    def begin(self):
         with self.lock:
-            expected_account = self.read("token.json")["account"] if send else None
             config = self.read("client.json")["installed"]
             # Trust only Google's endpoints, including when the owner imports a client file.
             config = {k: config[k] for k in ("client_id", "client_secret")}
@@ -71,7 +67,7 @@ class Google:
                 auth_uri="https://accounts.google.com/o/oauth2/auth",
                 token_uri="https://oauth2.googleapis.com/token",
             )
-            requested = self.write_scopes if send else self.read_scopes
+            requested = self.read_scopes
             flow = Flow.from_client_config(
                 {"installed": config},
                 scopes=requested,
@@ -128,8 +124,6 @@ class Google:
                 if not creds.refresh_token or scopes != set(requested):
                     raise ValueError
                 account = owner.identify(creds)
-                if expected_account and account.casefold() != expected_account.casefold():
-                    raise ValueError
                 with owner.lock:
                     if owner.pending == state:
                         info = json.loads(creds.to_json())
@@ -155,11 +149,9 @@ class Google:
             self.error = None
             (self.directory / "token.json").unlink(missing_ok=True)
 
-    def credentials(self, send=False):
+    def credentials(self):
         with self.lock:
             info = self.read("token.json")
-            if send and not set(self.write_scopes) <= set(info["scopes"]):
-                raise PermissionError
             creds = Credentials.from_authorized_user_info(info)
             if not creds.valid:
                 creds.refresh(Request())
@@ -169,11 +161,13 @@ class Google:
                 )
             return info["account"], creds
 
-    def access(self, send=False):
-        account, creds = self.credentials(send)
+    def access(self):
+        account, creds = self.credentials()
         return account, creds.token
 
     def call(self, token, method, path, limit=2 * 1024 * 1024, **kwargs):
+        if method != "GET":
+            raise PermissionError("Gmail transport is read-only.")
         with httpx.Client(timeout=12, trust_env=False) as client:
             with client.stream(method, BASE + path, headers={"Authorization": "Bearer " + token}, **kwargs) as response:
                 response.raise_for_status()

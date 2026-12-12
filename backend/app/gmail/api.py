@@ -1,8 +1,6 @@
-import base64
 import hashlib
 import json
 import re
-from email.message import EmailMessage
 from email.utils import parseaddr
 from typing import Literal
 from urllib.parse import quote
@@ -13,7 +11,6 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select, func
 from sqlalchemy.orm import Session
 
-from app.applications.api import snapshot as package_snapshot
 from app.applications.models import Application
 from app.applications.workflow import write
 from app.discovery.models import Job
@@ -41,9 +38,9 @@ def owned(db, model, key, owner):
     return row
 
 
-def access(request, send=False):
+def access(request):
     try:
-        return request.app.state.gmail.access(send)
+        return request.app.state.gmail.access()
     except Exception:
         raise HTTPException(
             409, "Reconnect Gmail with the required permission."
@@ -67,9 +64,9 @@ def status(request: Request):
 
 
 @router.post("/connect")
-def connect(request: Request, permission: Literal["read", "send"] = "read"):
+def connect(request: Request, permission: Literal["read"] = "read"):
     try:
-        return {"url": request.app.state.gmail.begin(permission == "send")}
+        return {"url": request.app.state.gmail.begin()}
     except Exception:
         raise HTTPException(
             422,
@@ -302,7 +299,7 @@ async def suggest(key: int, request: Request):
 
 class Content(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    recipients: list[str] = Field(min_length=1, max_length=8)
+    recipients: list[str] = Field(default_factory=list, max_length=8)
     subject: str = Field(min_length=1, max_length=300)
     body: str = Field(min_length=1, max_length=16000)
     attachments: list[int] = Field(default_factory=list, max_length=2)
@@ -331,11 +328,6 @@ class Content(BaseModel):
 def material(db, owner, content, request):
     if not (content.application_id or content.message_id):
         raise HTTPException(422, "Choose an application or recruiter message.")
-    msg = EmailMessage()
-    msg["From"] = owner
-    msg["To"] = ", ".join(content.recipients)
-    msg["Subject"] = content.subject
-    msg.set_content(content.body)
     app = (
         db.get(Application, content.application_id) if content.application_id else None
     )
@@ -347,8 +339,6 @@ def material(db, owner, content, request):
         if content.subject == reply_subject(original.subject):
             reference = original.facts.get("reference")
         if reference:
-            msg["In-Reply-To"] = reference
-            msg["References"] = reference
             thread = original.thread
         if original.category == "unrelated" or original.application_id != content.application_id:
             raise HTTPException(409, "Review the message association before replying.")
@@ -383,10 +373,6 @@ def material(db, owner, content, request):
             "id": key, "version": d.version, "filename": name,
             "sha256": hashlib.sha256(data).hexdigest(),
         })
-        msg.add_attachment(
-            data, maintype="application" if pdf else "text",
-            subtype="pdf" if pdf else "plain", filename=name,
-        )
     review = {
         "account": owner,
         "content": content.model_dump(),
@@ -395,7 +381,7 @@ def material(db, owner, content, request):
         "reference": reference,
     }
     digest = hashlib.sha256(json.dumps(review, sort_keys=True).encode()).hexdigest()
-    return review, digest, msg
+    return review, digest
 
 
 def reply_subject(subject: str) -> str:
@@ -460,7 +446,7 @@ def compose(
 def save(body: Content, request: Request):
     owner = account(request)
     with write(request.app.state.engine) as db:
-        preview, digest, _ = material(db, owner, body, request)
+        preview, digest = material(db, owner, body, request)
         row = Outgoing(
             account=owner,
             application_id=body.application_id,
@@ -482,7 +468,7 @@ def edit(key: int, revision: int, body: Content, request: Request):
         row = owned(db, Outgoing, key, owner)
         if row.revision != revision or row.state not in ("draft", "approved"):
             raise HTTPException(409, "Draft changed. Reopen the latest version.")
-        preview, digest, _ = material(db, owner, body, request)
+        preview, digest = material(db, owner, body, request)
         row.revision += 1
         row.content, row.digest, row.state = body.model_dump(), digest, "draft"
         row.application_id, row.message_id = body.application_id, body.message_id
@@ -503,68 +489,6 @@ def drafts(request: Request):
                 .limit(30)
             )
         ]
-
-
-class Approval(BaseModel):
-    digest: str = Field(pattern=r"^[a-f0-9]{64}$")
-    confirmed: Literal[True]
-
-
-@router.post("/drafts/{key}/approve")
-def approve(key: int, body: Approval, request: Request):
-    with write(request.app.state.engine) as db:
-        row = owned(db, Outgoing, key, account(request))
-        _, digest, _ = material(db, row.account, Content(**row.content), request)
-        if row.state != "draft" or digest != row.digest or digest != body.digest:
-            raise HTTPException(409, "Save and review a fresh preview.")
-        row.state = "approved"
-    return {"approved": True}
-
-
-@router.post("/drafts/{key}/send")
-def send(key: int, body: Approval, request: Request):
-    state = request.app.state
-    with state.gmail_ops:
-        owner, token = access(request, True)
-        with write(state.engine) as db:
-            row = owned(db, Outgoing, key, owner)
-            preview, digest, msg = material(db, owner, Content(**row.content), request)
-            if row.state != "approved" or row.digest != digest or body.digest != digest:
-                raise HTTPException(409, "Exact message approval required.")
-            if db.scalar(
-                select(Outgoing.id).where(
-                    Outgoing.account == owner,
-                    Outgoing.digest == digest,
-                    Outgoing.state.in_(["sending", "sent", "uncertain"]),
-                )
-            ):
-                raise HTTPException(
-                    409, "An equivalent send was attempted. Check Gmail Sent."
-                )
-            if row.application_id and not row.message_id:
-                app = db.get(Application, row.application_id)
-                if (app.status not in ("approved", "applied") or not app.approval
-                        or package_snapshot(db, app, request)[1] != app.approval["digest"]
-                        or set(Content(**row.content).attachments) != {key for key in (app.cv_id, app.letter_id) if key}):
-                    raise HTTPException(409, "Approve the current application package before sending.")
-            data = {"raw": base64.urlsafe_b64encode(msg.as_bytes()).decode()}
-            if preview["thread"]:
-                data["threadId"] = preview["thread"]
-            row.state = "sending"
-        try:
-            remote = state.gmail.call(token, "POST", "/messages/send", json=data)["id"]
-        except Exception:
-            with write(state.engine) as db:
-                db.get(Outgoing, key).state = "uncertain"
-            raise HTTPException(
-                502,
-                "Delivery is uncertain. Check Gmail Sent. Automatic retry is disabled.",
-            ) from None
-        with write(state.engine) as db:
-            row = db.get(Outgoing, key)
-            row.remote = remote
-            row.state = "sent"
-        return {"state": "sent"}
 
 
 @router.get("/stats")

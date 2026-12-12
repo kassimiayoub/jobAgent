@@ -10,7 +10,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-it("requires preview, exact approval and send confirmation for a recruiter reply", async () => {
+it("copies a reviewed recruiter reply locally without a send action", async () => {
   const requests: [string, unknown][] = []
   const content = { recipients: ["hr@example.test"], subject: "Re: Interview", body: "Thank you.", attachments: [], application_id: null, message_id: 1 }
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
@@ -22,16 +22,14 @@ it("requires preview, exact approval and send confirmation for a recruiter reply
     if (path === "/drafts") return Response.json(init.method === "POST" ? { id: 8, revision: 1, digest: "reviewed", preview: { content, account: "candidate@example.test", files: [] } } : [])
     return Response.json({ items: [] })
   })
-  const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValue(true)
+  const writeText = vi.fn().mockResolvedValue(undefined)
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } })
   render(<QueryClientProvider client={new QueryClient()}><MemoryRouter><Inbox /></MemoryRouter></QueryClientProvider>)
   fireEvent.click(await screen.findByRole("button", { name: "Interview" }))
   fireEvent.click(screen.getByRole("button", { name: "Prepare reply" }))
   fireEvent.click(await screen.findByRole("button", { name: "Save draft and preview" }))
-  fireEvent.click(await screen.findByRole("button", { name: "Approve exact email" }))
-  const send = await screen.findByRole("button", { name: "Send approved email" })
-  fireEvent.click(send)
-  expect(confirm).toHaveBeenCalledOnce()
-  expect(requests.map(([path]) => path)).toEqual(["/drafts", "/drafts/8/approve"])
-  fireEvent.click(send)
-  await waitFor(() => expect(requests.at(-1)).toEqual(["/drafts/8/send", { digest: "reviewed", confirmed: true }]))
+  fireEvent.click(await screen.findByRole("button", { name: "Copy subject and message" }))
+  await waitFor(() => expect(writeText).toHaveBeenCalledWith("Re: Interview\n\nThank you."))
+  expect(screen.queryByRole("button", { name: /send approved email/i })).toBeNull()
+  expect(requests.map(([path]) => path)).toEqual(["/drafts"])
 })

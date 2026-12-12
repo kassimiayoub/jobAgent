@@ -11,7 +11,7 @@ PREFIX = "https://www.googleapis.com/auth/"
 
 class CalendarGoogle(Google):
     folder = "calendar"
-    read_scopes = write_scopes = tuple(
+    read_scopes = tuple(
         PREFIX + scope for scope in ("calendar.calendarlist.readonly", "calendar.events.owned")
     )
 
