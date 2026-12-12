@@ -5,7 +5,7 @@ import { Card } from "@/components/ui/card"
 import { profileRequest } from "@/lib/profile"
 
 type Policy = {
-  mode:"manual"|"assisted"|"autonomous"; timezone:string; presets:number[]
+  mode:"manual"|"assisted"|"autonomous"; timezone:string; presets:number[]; cross_location_fallback?:boolean
   minimum_score:number; max_age:number; analysis_limit:number; daily_packages:number
   language:string; template:string; intervals:Record<string,number>; enabled_tasks:string[]
 }
@@ -80,6 +80,8 @@ export function AgentControl(){
       <label>Document language<select value={policy.language} onChange={e=>set("language",e.target.value)}><option value="en">English</option><option value="fr">French</option></select></label>
       <label>CV template<select value={policy.template} onChange={e=>set("template",e.target.value)}><option value="engineeringresumes">Engineering Resumes</option><option value="engineeringresumes-compact">Engineering Resumes Compact</option></select></label>
       <h3>Saved searches</h3><Link to="/discovery">Manage search locations and sources</Link>
+      <label><input type="checkbox" checked={!!policy.cross_location_fallback}
+        onChange={event=>set("cross_location_fallback",event.target.checked)}/>Allow preparation outside selected locations</label>
       {data.presets.length===0&&<p>Save a search in Internship Discovery to enable scheduled discovery.</p>}
       {data.presets.map(p=><label key={p.id}><input type="checkbox" checked={policy.presets.includes(p.id)} onChange={()=>set("presets",policy.presets.includes(p.id)?policy.presets.filter(i=>i!==p.id):[...policy.presets,p.id])}/>{p.name}</label>)}
       <h3>Schedules</h3><p>Times use {data.policy.timezone}. Manual mode runs on request.</p>

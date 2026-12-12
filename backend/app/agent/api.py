@@ -47,7 +47,7 @@ def status(request: Request):
                   for k in ("discovered", "analyzed", "prepared")}
         pending = db.scalar(select(func.count(Application.id)).where(Application.status.in_(["preparing", "awaiting_approval"])))
         suggestions = [dict(id=j.id, title=j.title, score=j.match_score) for j in db.scalars(
-            candidates(policy).where(Job.state == "shortlisted", Job.match_score >= policy.minimum_score)
+            candidates(db, policy).where(Job.state == "shortlisted", Job.match_score >= policy.minimum_score)
             .order_by(Job.match_score.desc(), Job.id).limit(5))]
         review = dict(mail=db.scalar(select(func.count(Message.id)).where(Message.account == owner, ~Message.confirmed)),
                       calendar=db.scalar(select(func.count(Interview.id)).where(Interview.state.in_(["draft", "pending"]))))

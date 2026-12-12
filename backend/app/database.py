@@ -37,6 +37,9 @@ def make_engine(directory: Path | None = None):
 
     @event.listens_for(engine, "connect")
     def configure(connection, _record):
+        from app.discovery.rules import location_matches
+
         connection.execute("PRAGMA foreign_keys=ON")
+        connection.create_function("matches_location", 2, location_matches, deterministic=True)
 
     return engine

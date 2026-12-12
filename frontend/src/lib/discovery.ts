@@ -70,6 +70,9 @@ export type SourceStatus = { available: number; checked: number | null; error: s
 export type Analysis = {
   score: number
   basis: string
+  technical_score?: number | null
+  evidence_coverage?: number
+  unresolved_requirements?: string[]
   status: string
   eligibility: string
   matching: string[]

@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, case, false, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.applications import api as applications
@@ -13,7 +13,8 @@ from app.applications.workflow import ATTACHMENTS, Package, missing, now, record
 from app.calendar import api as calendar
 from app.discovery import api as discovery
 from app.discovery.models import Job, SavedSearch, Search
-from app.discovery.rules import Config
+from app.discovery.rules import Config, destination_list
+from app.profile.store import verified_entries
 from app.documents import api as documents
 from app.documents.content import Generation, Options
 from app.documents.models import Document
@@ -23,10 +24,36 @@ from app.matching import api as matching
 PACKAGE_EVENT = "Agent prepared package"
 
 
-def candidates(policy):
+def candidates(db, policy):
     cutoff = datetime.now(ZoneInfo(policy.timezone)).date() - timedelta(days=policy.max_age)
-    return select(Job).where(Job.priority > 0, Job.state != "dismissed", Job.published >= cutoff,
-                             ~select(Application.id).where(Application.job_id == Job.id).exists())
+    query = select(Job).where(
+        Job.priority > 0, Job.state != "dismissed", Job.published >= cutoff,
+        ~select(Application.id).where(Application.job_id == Job.id).exists(),
+    )
+    if policy.cross_location_fallback:
+        return query
+    if policy.presets:
+        locations = destination_list(
+            location
+            for config in db.scalars(select(SavedSearch.config).where(SavedSearch.id.in_(policy.presets)))
+            for location in (config.get("locations") or [config.get("location", "France")])
+        )
+        if not locations:
+            return query.where(false())
+    else:
+        locations = destination_list(row.value for row in verified_entries(db, {"destination"}))
+    if locations:
+        query = query.where(or_(*(func.matches_location(place, Job.location) for place in locations[:80])))
+    return query
+
+
+def geography_order():
+    return case(
+        (func.matches_location("Morocco", Job.location), 0),
+        (func.matches_location("France", Job.location), 1),
+        (func.matches_location("Remote", Job.location), 2),
+        else_=3,
+    )
 
 
 def supported(result):
@@ -68,7 +95,7 @@ async def prepare_package(ctx, key):
         selected[field] = existing
     ctx.check("Staging package for owner review")
     with write(state.engine) as db:
-        job = db.scalar(candidates(policy).where(Job.id == key, Job.state == "shortlisted"))
+        job = db.scalar(candidates(db, policy).where(Job.id == key, Job.state == "shortlisted"))
         if not job or (job.match_score or 0) < policy.minimum_score or not supported(job.analysis) or not remaining(db, policy):
             return
         rows = matching.matching_records(db)
@@ -90,7 +117,7 @@ async def prepare_package(ctx, key):
         issues = {issue for doc in attached.values() for issue in (doc.quality_issues or [])}
         if issues:
             app.notes += " " + " ".join(sorted(issues))
-        if not missing(app) and not issues:
+        if not missing(app) and not issues and not (job.analysis.get("unresolved_requirements") or job.analysis["concerns"]):
             app.review_digest = applications.snapshot(db, app, request)[1]
             app.status = "awaiting_approval"
         record(db, app, PACKAGE_EVENT)
@@ -140,12 +167,12 @@ async def execute(ctx, task):
             raise HTTPException(503, "Inspect discovery history and source cooldowns.")
     elif task == "analysis":
         with Session(state.engine) as db:
-            ids = list(db.scalars(candidates(policy).with_only_columns(Job.id).where(or_(
+            ids = list(db.scalars(candidates(db, policy).with_only_columns(Job.id).where(or_(
                 Job.match_score.is_(None),
                 and_(Job.state == "discovered", Job.match_score >= policy.minimum_score,
                      or_(*(func.json_array_length(Job.analysis[field]) > 0 for field in ("matching", "projects", "experience"))))
             ))
-                .order_by(Job.priority.desc(), Job.published.desc(), Job.id).limit(policy.analysis_limit)))
+                .order_by(geography_order(), Job.priority.desc(), Job.published.desc(), Job.id).limit(policy.analysis_limit)))
         for key in ids:
             ctx.check(f"Analyzing opportunity {key}")
             if ctx.dry:
@@ -155,7 +182,7 @@ async def execute(ctx, task):
             result = await matching.analyze(key, request)
             if supported(result) and result["score"] >= policy.minimum_score:
                 with write(state.engine) as db:
-                    job = db.scalar(candidates(policy).where(Job.id == key))
+                    job = db.scalar(candidates(db, policy).where(Job.id == key))
                     if job and job.state == "discovered" and job.match_score == result["score"]:
                         job.state = "shortlisted"
                 ctx.check(f"Checking shortlisted evidence for opportunity {key}")
@@ -164,8 +191,8 @@ async def execute(ctx, task):
     elif task == "preparation":
         with Session(state.engine) as db:
             limit = remaining(db, policy)
-            jobs = db.scalars(candidates(policy).where(Job.state == "shortlisted", Job.match_score >= policy.minimum_score)
-                              .order_by(Job.match_score.desc(), Job.id).limit(policy.analysis_limit))
+            jobs = db.scalars(candidates(db, policy).where(Job.state == "shortlisted", Job.match_score >= policy.minimum_score)
+                              .order_by(geography_order(), Job.match_score.desc(), Job.id).limit(policy.analysis_limit))
             keys = [job.id for job in jobs if supported(job.analysis)][:limit]
         for key in keys:
             ctx.check(f"Reviewing preparation for opportunity {key}")

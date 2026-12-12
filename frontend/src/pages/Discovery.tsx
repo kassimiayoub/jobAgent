@@ -90,6 +90,8 @@ export function JobDetails({ id }: { id: string }) {
           <h3>Match · {job.analysis.score}/100</h3>
           <p>
             {job.analysis.basis} · {job.analysis.status} · {job.analysis.eligibility}
+            {job.analysis.technical_score != null && ` · Technical compatibility ${job.analysis.technical_score}/100`}
+            {job.analysis.evidence_coverage != null && ` · Evidence coverage ${job.analysis.evidence_coverage}%`}
           </p>
           {(
             [

@@ -187,3 +187,18 @@ def test_date_and_location_comparisons():
     assert not location_matches("Casablanca", "Rabat, Morocco")
     assert not location_matches("Remote", "Paris (hybrid)")
     assert location_matches("Remote", "France", remote=True)
+
+
+def test_alternative_and_start_range_do_not_inflate_suitability():
+    from types import SimpleNamespace
+    from app.matching.rules import evaluate
+    job = SimpleNamespace(title="Stage consultant", location="Lyon, France", description=(
+        "Vos atouts pour nous rejoindre : Stage de 6 mois démarrant entre janvier et mars 2027. "
+        "Vous avez idéalement de bonnes bases en JavaScript, HTML, CSS ou dans un autre langage de programmation. "
+        "L'entretien évaluera votre niveau d'anglais."
+    ))
+    result = evaluate(job, [SimpleNamespace(section="skill",value="JavaScript",fields={})])
+    assert result["technical_score"] == 100
+    assert result["score"] < 100 and result["basis"] == "2 of 2 comparable evidence points"
+    assert "Start · 2027-01 to 2027-03" in result["requirements"]
+    assert "Language · English assessment" in result["unresolved_requirements"]

@@ -17,6 +17,7 @@ class Policy(BaseModel):
     model_config = ConfigDict(extra="forbid")
     mode: Literal["manual", "assisted", "autonomous"] = "manual"
     timezone: str = "Africa/Casablanca"
+    cross_location_fallback: bool = False
     presets: list[PositiveInt] = Field(default_factory=list, max_length=10)
     minimum_score: int = Field(75, ge=0, le=100)
     max_age: int = Field(30, ge=1, le=365)

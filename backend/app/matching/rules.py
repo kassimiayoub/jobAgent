@@ -4,7 +4,7 @@ import re
 
 from app.discovery.rules import destination_list, fold, location_matches, word
 
-VERSION = "matching-v2"
+VERSION = "matching-v3"
 TECH = ("Python Django FastAPI Flask Java JavaScript TypeScript React Vue Angular SQL PostgreSQL MySQL "
         "Docker Kubernetes Linux Git GitLab Jenkins Terraform AWS Azure Go Rust PHP Laravel Spring Kotlin "
         "C++ C# C R HTML CSS ServiceNow Node.js Ruby PowerShell Bash .NET").split()
@@ -40,7 +40,7 @@ EDUCATION = {
 }
 LANGUAGES = {"English": r"english|anglais", "French": r"french|francais", "Arabic": r"arabic|arabe"}
 DURATION = re.compile(r"\b(\d{1,2})(?:\s*(?:-|–|to|a)\s*(\d{1,2}))?\s*(?:mois|months?)\b")
-START = re.compile(r"\b(?:a partir (?:du|de|d.)|debut(?:ant)?|start(?:ing)?(?: (?:date|from|in|on))?|demarrage(?: (?:en|le))?)\s*[: -]*")
+START = re.compile(r"\b(?:a partir (?:du|de|d.)|debut(?:ant)?|start(?:ing)?(?: (?:date|from|in|on))?|demarr(?:age|ant|e)(?: (?:en|le))?)\s*[: -]*")
 MONTHS = ("janvier january", "fevrier february", "mars march", "avril april", "mai may", "juin june",
           "juillet july", "aout august", "septembre september", "octobre october", "novembre november", "decembre december")
 EUROPEAN_DATE = re.compile(r"\b([0-3]?\d)[/.]([01]?\d)[/.](20\d{2})\b")
@@ -120,6 +120,31 @@ def timing(text):
     return None
 
 
+
+MONTH_NAMES = {name: index for index, names in enumerate(MONTHS, 1) for name in names.split()}
+MONTH_RANGE = re.compile(
+    rf"\b({'|'.join(MONTH_NAMES)})(?:\s+(20\d{{2}}))?\s*(?:and|et|to|a|[-–—])\s*"
+    rf"({'|'.join(MONTH_NAMES)})\s+(20\d{{2}})\b"
+)
+
+
+def start_window(value):
+    if match := MONTH_RANGE.search(value):
+        first, initial_year, last, final_year = match.groups()
+        begin, end = MONTH_NAMES[first], MONTH_NAMES[last]
+        year = int(final_year)
+        start = (int(initial_year) if initial_year else year - (begin > end), begin, 0)
+        finish = (year, end, 0)
+        if start <= finish:
+            return start, finish
+        return None
+    date = timing(value)
+    return (date, date) if date else None
+
+
+def date_label(value):
+    return "-".join(f"{part:02d}" for part in value if part)
+
 def months(text):
     match = DURATION.search(text)
     return (int(match[1]), int(match[2] or match[1])) if match else None
@@ -174,6 +199,8 @@ def evaluate(job, records):
     matches, gaps, important, evidence, concerns, unknown = [], [], [], [], [], []
     supporting = {}
     points = possible = 0
+    technical_points = technical_possible = 0
+    unresolved = []
 
     def add(label, raw):
         if label not in supporting:
@@ -182,8 +209,12 @@ def evaluate(job, records):
 
     def assess(section, label, raw, satisfied):
         nonlocal points, possible
-        add(f"{section} · {label}", raw)
+        key = f"{section} · {label}"
+        if key in supporting:
+            return
+        add(key, raw)
         if satisfied is None:
+            unresolved.append(key)
             unknown.append(f"Verify {section.lower()} · {label}")
         else:
             possible += 1
@@ -193,23 +224,32 @@ def evaluate(job, records):
             else:
                 concerns.append(f"{section} differs from verified profile · {label}")
 
+    groups = {}
     for term, (label, category, raw) in terms.items():
         add(f"{category} · {label}", raw)
-        weight = {"Required": 4, "Preferred": 2, "Optional": 0}[category]
-        if not weight:
+        if category == "Optional":
             continue
-        alternatives = bool(re.search(r"\b(?:ou (?:dans )?un autre langage|or another (?:programming )?language)\b", fold(raw)))
-        if term in skills:
-            matches.append(label)
+        alternative = bool(re.search(r"\b(?:ou|or)\b", fold(raw)))
+        group = (category, raw if alternative else term)
+        groups.setdefault(group, []).append((term, label))
+    for (category, excerpt), members in groups.items():
+        weight = 4 if category == "Required" else 2
+        hits = [label for term, label in members if term in skills]
+        label = " / ".join(name for _, name in members)
+        alternative_language = bool(re.search(
+            r"\b(?:ou (?:dans )?un autre langage|or another (?:programming )?language)\b", fold(excerpt)))
+        if hits or (skills and not alternative_language):
+            possible += weight
+            technical_possible += weight
+        if hits:
+            matches.extend(hits)
             points += weight
-            possible += weight
-        elif alternatives and skills:
-            unknown.append(f"{label} has an alternative programming language pathway")
-        elif skills:
+            technical_points += weight
+        elif skills and not alternative_language:
             gaps.append(label)
-            possible += weight
         else:
-            unknown.append(f"No verified technical skill information for {label}")
+            unresolved.append(f"{category} · {label}")
+            unknown.append(f"Verify technical evidence · {label}")
     if not any(category != "Optional" for _, category, _ in terms.values()):
         unknown.append("Technical requirements unspecified or unrecognized")
 
@@ -242,22 +282,33 @@ def evaluate(job, records):
             label = str(requested[0]) if requested[0] == requested[1] else f"{requested[0]}–{requested[1]}"
             candidate = next((value for r in records if r.section == "duration" and (value := months(fact_text(r)))), None)
             assess("Duration", label + " months", raw, None if not candidate else max(candidate[0], requested[0]) <= min(candidate[1], requested[1]))
-        if (start := START.search(text)) and (requested_date := timing(text[start.end():start.end() + 38])):
-            candidate = next((value for r in records if r.section == "availability" and (value := timing(fact_text(r)))), None)
-            precision = sum(bool(part) for part in requested_date)
-            label = "-".join(f"{part:02d}" for part in requested_date[:precision])
-            comparable = min(precision, sum(bool(part) for part in candidate)) if candidate else 0
-            if comparable and candidate[:comparable] != requested_date[:comparable]:
-                satisfied = candidate[:comparable] < requested_date[:comparable]
+        if start := START.search(text):
+            window = start_window(text[start.end():start.end() + 80])
+            if window is None:
+                unknown.append("Start requirement stated but could not be parsed")
+                unresolved.append("Start date")
             else:
-                satisfied = True if comparable == precision else None
-            assess("Start", label, raw, satisfied)
+                earliest, latest = window
+                label = date_label(earliest)
+                if earliest != latest:
+                    label += " to " + date_label(latest)
+                candidate = next((value for r in records if r.section == "availability" and (value := timing(fact_text(r)))), None)
+                precision = sum(bool(part) for part in latest)
+                comparable = min(precision, sum(bool(part) for part in candidate)) if candidate else 0
+                if comparable and candidate[:comparable] != latest[:comparable]:
+                    satisfied = candidate[:comparable] < latest[:comparable]
+                else:
+                    satisfied = True if comparable == precision else None
+                assess("Start", label, raw, satisfied)
         if re.search(r"\b(apply by|deadline|submit|send your|joindre|envoyer|date limite|postuler)\b", text):
             add("Application · " + raw, raw)
 
+    for _, raw, text in excerpts(job.description):
+        if re.search(r"niveau d.anglais|english (?:assessment|level|proficiency)", text):
+            assess("Language", "English assessment", raw, None)
     for group in ("Education", "Experience", "Language", "Duration", "Start"):
         if not any(label.startswith(group + " ·") for label in important):
-            unknown.append(group + " requirement unspecified or unrecognized")
+            unknown.append(group + " requirement not extracted")
     destinations = destination_list(r.value for r in records if r.section == "destination")
     remote = bool(re.search(r"\b(fully remote|full remote|100% remote|100% teletravail|entierement a distance|fully distributed)\b", fold(job.description + " " + job.title)))
     if destinations and (job.location or remote):
@@ -269,8 +320,14 @@ def evaluate(job, records):
     projects, experience = ranked["project"], ranked["experience"]
     if gaps:
         concerns.append("No verified skill entry for " + ", ".join(gaps))
+    overall = round(100 * points / possible) if possible else 0
+    if concerns or unresolved:
+        overall = min(overall, 89)
     return dict(
-        score=round(100 * points / possible) if possible else 0,
+        score=overall,
+        technical_score=round(100 * technical_points / technical_possible) if technical_possible else None,
+        unresolved_requirements=list(dict.fromkeys(unresolved)),
+        evidence_coverage=round(100 * possible / (possible + len(unresolved))) if possible else 0,
         basis=f"{points} of {possible} comparable evidence points",
         matching=matches, missing=gaps, requirements=important,
         supporting={label: excerpt[:420] for label, excerpt in supporting.items()},
