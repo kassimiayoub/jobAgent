@@ -19,6 +19,23 @@ def private(path, *, directory=False):
         raise RuntimeError(f"Expected an owner-only {'directory' if directory else 'file'}: {path.name}")
 
 
+def read_private(path, limit):
+    """Validate the opened descriptor before reading any credential bytes."""
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                or info.st_mode & 0o077 or info.st_size > limit):
+            raise ValueError("Expected a bounded owner-only credential file.")
+        with os.fdopen(fd, "rb", closefd=False) as file:
+            data = file.read(limit + 1)
+        if len(data) > limit:
+            raise ValueError("Credential file exceeds its size limit.")
+        return data.decode("utf-8")
+    finally:
+        os.close(fd)
+
+
 @contextmanager
 def workspace_lock(path, *, recovery=False):
     path.mkdir(mode=0o700, parents=True, exist_ok=True)

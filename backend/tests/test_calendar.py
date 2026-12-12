@@ -66,7 +66,8 @@ def test_calendar_owner_workflow(client, monkeypatch):
     assert row["timezone"] == "Africa/Casablanca"
     assert client.post(route, json=body).json()["id"] == row["id"]
     confirm = route + f"/{row['id']}/confirm"
-    publish = {"revision":1, "confirmed":True, "action":"publish"}
+    publish = {"revision":1, "confirmed":True, "action":"publish", "account":owner[0], "calendar_id":"owner-calendar"}
+    assert client.post(confirm,json=publish | {"calendar_id":"previous-calendar"}).status_code == 409 and not actions
     assert client.post(confirm,json=publish | {"confirmed":False}).status_code == 422
     assert client.post(confirm,json=publish).status_code == 409 and not actions
     publish["accept_conflicts"] = True
@@ -94,7 +95,7 @@ def test_calendar_owner_workflow(client, monkeypatch):
     assert client.post(BASE+"/sync").json()["updated"] == 1
     assert client.post(BASE+"/sync").json()["updated"] == 0
     assert len(client.get(route+"?upcoming=true").json()) == 2
-    row = client.post(confirm,json={"revision":row["revision"],"confirmed":True,"action":"cancel"}).raise_for_status().json()
+    row = client.post(confirm,json={"revision":row["revision"],"confirmed":True,"action":"cancel", "account":owner[0], "calendar_id":"owner-calendar"}).raise_for_status().json()
     assert row["state"] == "cancelled" and actions[-1] == "delete"
 
 

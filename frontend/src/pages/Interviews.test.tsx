@@ -33,5 +33,5 @@ it("asks the owner to confirm the exact interview revision before publishing", a
   expect(confirmation).toHaveBeenCalledOnce()
   expect(events).toEqual([])
   fireEvent.click(button)
-  await waitFor(() => expect(events).toEqual([{ revision: 3, confirmed: true, action: "publish", accept_conflicts: false }]))
+  await waitFor(() => expect(events).toEqual([{ revision: 3, confirmed: true, action: "publish", account: "test@example.test", calendar_id: "calendar", accept_conflicts: false }]))
 })

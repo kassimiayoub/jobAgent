@@ -168,6 +168,8 @@ def restore(workspace, name, config):
             safety = snapshot(workspace, "safety")
         except (RuntimeError, sqlite3.DatabaseError):
             safety = preserve_damaged(workspace)
+    elif (workspace / "documents").exists():
+        safety = preserve_damaged(workspace)
     with TemporaryDirectory(dir=workspace, prefix=".restoring-") as tmp:
         stage = Path(tmp)
         shutil.copy(path / DB, stage / DB)

@@ -4,6 +4,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from threading import Lock, Thread
 from urllib.parse import parse_qs, urlsplit
+from app.workspace import private, read_private
 import json
 import os
 import secrets
@@ -31,17 +32,13 @@ class Google:
     def __init__(self, directory):
         self.directory = Path(directory) / self.folder
         self.directory.mkdir(mode=0o700, exist_ok=True)
-        if self.directory.is_symlink() or self.directory.stat().st_mode & 0o077:
-            raise RuntimeError("OAuth directory must be private")
+        private(self.directory, directory=True)
         self.lock = Lock()
         self.pending = None
         self.error = None
 
     def read(self, name):
-        p = self.directory / name
-        if p.is_symlink() or p.stat().st_mode & 0o077:
-            raise ValueError("Private credential file required")
-        return json.loads(p.read_text())
+        return json.loads(read_private(self.directory / name, 65536))
 
     def save(self, data):
         with tempfile.NamedTemporaryFile(
@@ -128,7 +125,7 @@ class Google:
                 flow.fetch_token(code=server.result, timeout=15)
                 creds = flow.credentials
                 scopes = set(creds.granted_scopes or creds.scopes or [])
-                if not creds.refresh_token or not set(requested) <= scopes:
+                if not creds.refresh_token or scopes != set(requested):
                     raise ValueError
                 account = owner.identify(creds)
                 if expected_account and account.casefold() != expected_account.casefold():
@@ -176,22 +173,13 @@ class Google:
         account, creds = self.credentials(send)
         return account, creds.token
 
-    def call(self, token, method, path, limit=None, **kwargs):
+    def call(self, token, method, path, limit=2 * 1024 * 1024, **kwargs):
         with httpx.Client(timeout=12, trust_env=False) as client:
-            if limit is not None:
-                with client.stream(method, BASE + path, headers={"Authorization": "Bearer " + token}, **kwargs) as response:
-                    response.raise_for_status()
-                    body = bytearray()
-                    for chunk in response.iter_bytes():
-                        if len(body) + len(chunk) > limit:
-                            raise ValueError("Gmail response exceeds size limit")
-                        body.extend(chunk)
-                    return json.loads(body)
-            result = client.request(
-                method,
-                BASE + path,
-                headers={"Authorization": "Bearer " + token},
-                **kwargs,
-            )
-            result.raise_for_status()
-            return result.json()
+            with client.stream(method, BASE + path, headers={"Authorization": "Bearer " + token}, **kwargs) as response:
+                response.raise_for_status()
+                body = bytearray()
+                for chunk in response.iter_bytes(chunk_size=16384):
+                    if len(body) + len(chunk) > limit:
+                        raise ValueError("Gmail response exceeds size limit")
+                    body.extend(chunk)
+                return json.loads(body)

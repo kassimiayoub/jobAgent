@@ -89,6 +89,8 @@ class Confirm(Input):
     revision: int = Field(ge=1)
     confirmed: Literal[True]
     action: Literal["publish", "cancel"]
+    account: str | None = Field(default=None, max_length=1024)
+    calendar_id: str | None = Field(default=None, max_length=1024)
     accept_conflicts: bool = False
 
 
@@ -195,6 +197,7 @@ def settings(body: Settings, request: Request):
 def data(row):
     return {
         "id": row.id, "revision": row.revision, "state": row.state,
+        "account": row.owner, "calendar_id": row.calendar_id,
         "application_id": row.application_id, "message_id": row.message_id, **row.details,
     }
 
@@ -377,6 +380,11 @@ def confirm(key: int, body: Confirm, request: Request):
                 payload = None
             else:
                 payload = event_body(row)
+        if remote or body.action == "publish":
+            if not remote:
+                owner, calendar_id = active_selection(state)
+            if (body.account, body.calendar_id) != (owner, calendar_id):
+                raise HTTPException(409, "Calendar destination changed. Refresh and confirm again.")
         if body.action == "cancel":
             if remote:
                 existing = lookup(state, owner, calendar_id, remote)
@@ -391,7 +399,6 @@ def confirm(key: int, body: Confirm, request: Request):
                 row.state, row.revision = "cancelled", row.revision + 1
                 return data(row)
         if not remote:
-            owner, calendar_id = active_selection(state)
             remote = "j" + uid
         if conflicts(state, owner, calendar_id, payload, remote) and not body.accept_conflicts:
             raise HTTPException(409, "The selected calendar has an overlapping event. Review and explicitly confirm the conflict.")

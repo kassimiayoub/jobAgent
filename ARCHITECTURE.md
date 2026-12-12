@@ -19,7 +19,7 @@ A singleton master_profile row owns the edit revision. Each profile_item has a s
 
 Imports stage material atomically. PDF conversion runs in a bounded subprocess and GitHub requests run sequentially against fixed api.github.com endpoints with bounded response sizes and deadlines. The service treats README and CV content as inert text. GitHub repository language metadata is scoped to the repository. Confirmation, replacement, deletion and revision updates share one SQLite transaction. BEGIN IMMEDIATE serializes competing writes. Duplicate confirmations and stale edits fail before changing data.
 
-Every profile route requires an owner key or an authenticated dashboard session. The key file is created locally with mode 0600. Browser sessions use a process-lifetime secret in a strict same-site HTTP-only cookie scoped to the profile API plus a custom request header. The existing host, origin and cross-site request protections apply before profile access. Sensitive responses use no-store. Activity records contain generic event labels. The application assumes a trusted operating-system account and a loopback-only server.
+Every profile route requires an owner key or an authenticated dashboard session. The key file is created locally with mode 0600. Browser sessions use a secret rotated on workspace lock and service restart in a strict same-site HTTP-only cookie scoped to the profile API plus a custom request header. The existing host, origin and cross-site request protections apply before profile access. Sensitive responses use no-store. Activity records contain generic event labels. The application assumes a trusted operating-system account and a loopback-only server.
 
 ### Markdown exchange
 
@@ -67,7 +67,7 @@ Discovery assigns positive priority to listings with software-role evidence, zer
 
 ## Calendar and Telegram
 
-Calendar uses a separate Desktop OAuth token store and the official Google Calendar client. Local plans carry a revision. A Confirm request binds that revision to the exact event change and checks conflicts in the target calendar. A stable event ID, private ownership marker and ETags protect against duplicate inserts and concurrent changes. Gmail scheduling evidence is extracted only for reviewed local planning. Preparation notes stay local.
+Calendar uses a separate Desktop OAuth token store and the official Google Calendar client. Local plans carry a revision. A Confirm request binds that revision and the reviewed account/calendar destination to the exact event change and checks conflicts in the target calendar. A stable event ID, private ownership marker and ETags protect against duplicate inserts and concurrent changes. Gmail scheduling evidence is extracted only for reviewed local planning. Preparation notes stay local.
 
 Telegram is an opt-in asynchronous long-poll task in the existing FastAPI process. A protected token file supplies credentials. Private chat and sender IDs must both match the configured owner. The command allowlist provides read-only summaries. A persisted offset and delivery table deduplicate event notifications and command replies. The sender records dispatch before calling Telegram and treats interrupted delivery as uncertain. The polling loop dispatches integration notifications and delegates collection to enabled agent schedules in scheduled modes.
 

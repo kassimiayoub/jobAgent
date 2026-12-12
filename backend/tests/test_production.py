@@ -101,3 +101,17 @@ def test_restore_with_damaged_database(directory):
         assert (directory / "backups" / safety / "workspace.sqlite3").read_bytes() == b"synthetic damage"
         with sqlite3.connect(directory / "workspace.sqlite3") as db:
             assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+
+
+def test_restore_preserves_documents_when_workspace_database_is_missing(directory):
+    config = Config("alembic.ini")
+    with workspace_lock(directory, recovery=True):
+        name = snapshot(directory)
+        (directory / "workspace.sqlite3").unlink()
+        docs = directory / "documents"
+        docs.mkdir(mode=0o700)
+        orphan = docs / ("b"*32)
+        orphan.write_bytes(b"synthetic orphan")
+        orphan.chmod(0o600)
+        safety = restore(directory, name, config)
+        assert (directory / "backups" / safety / "documents" / orphan.name).read_bytes() == b"synthetic orphan"

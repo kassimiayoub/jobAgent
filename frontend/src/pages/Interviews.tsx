@@ -12,7 +12,7 @@ type Details = {
   start: string; end: string | null; location: string; meeting_url: string; notes: string
   application_id: number | null; message_id: number | null
 }
-export type Interview = Details & { id: number; revision: number; state: string; all_day?: boolean; calendar_change?: string }
+export type Interview = Details & { account?: string; calendar_id?: string; id: number; revision: number; state: string; all_day?: boolean; calendar_change?: string }
 type Invitation = {
   id: number; category: Details["kind"]; subject: string; company: string; position: string
   application_id: number | null; indication: string; warnings: string[]; dates: string[]
@@ -159,7 +159,7 @@ export function Interviews() {
   const status = useStatus()
   const cache = useQueryClient()
   const [editing, setEditing] = useState<Edit>()
-  const [conflicts, acceptConflicts] = useState(false)
+  const [conflicts, acceptConflicts] = useState<string | null>(null)
   const [after, page] = useState(0)
   const [expanded, setExpanded] = useState<Invitation>()
   const list = useQuery({ queryKey: ["calendar", "interviews", after], queryFn: () => calendar<Interview[]>("/interviews?after=" + after), retry: false })
@@ -176,8 +176,15 @@ export function Interviews() {
   function confirm(row: Interview, actionName: "publish" | "cancel") {
     const prompt = actionName === "publish" ? "Confirm these exact details in Google Calendar?" :
       row.state === "draft" ? "Cancel this interview plan?" : "Confirm cancellation in Google Calendar?"
-    if (window.confirm(prompt)) action.mutate({ path: "/interviews/" + row.id + "/confirm",
-      body: { revision: row.revision, confirmed: true, action: actionName, accept_conflicts: conflicts } })
+    const account = row.account ?? status.data?.account
+    const calendar_id = row.calendar_id ?? status.data?.calendar_id
+    const target = calendar_id && (row.calendar_id || actionName === "publish") ? " " + account + " · " + calendar_id : ""
+    const path = "/interviews/" + row.id + "/confirm"
+    if (!window.confirm(prompt + target)) return
+    const override = conflicts === path + "/" + row.revision
+    acceptConflicts(null)
+    action.mutate({ path,
+      body: { revision: row.revision, confirmed: true, action: actionName, account, calendar_id, accept_conflicts: override } })
   }
   return <div className="profile discovery">
     <Card className="panel">
@@ -207,7 +214,10 @@ export function Interviews() {
           </>}
         </div>
       </article>)}
-      {action.error?.message.includes("overlapping") && <label><input type="checkbox" checked={conflicts} onChange={(e) => acceptConflicts(e.target.checked)} /> Confirm despite the calendar conflict on the next attempt</label>}
+      {action.error?.message.includes("overlapping") && <label><input type="checkbox" checked={conflicts !== null} onChange={(e) => {
+        const last = action.variables
+        if (last && "revision" in last.body) acceptConflicts(e.target.checked ? last.path + "/" + last.body.revision : null)
+      }} /> Confirm despite the calendar conflict on the next attempt</label>}
       {after > 0 && <button onClick={() => page(0)}>First page</button>}
       {rows.length === 100 && <button onClick={() => page(list.data?.at(-1)?.id ?? 0)}>More records</button>}
     </Card>

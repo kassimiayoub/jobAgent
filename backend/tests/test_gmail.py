@@ -191,6 +191,15 @@ def test_desktop_authorization_and_refresh(client, directory, monkeypatch):
     assert not google.status()["sending"] and google.status()["error"]
     client.post(G+"/disconnect").raise_for_status()
     assert not token.exists() and not google.status()["account"]
+    creds.granted_scopes = [READ, SEND]
+    read_flow = parse_qs(urlsplit(client.post(G+"/connect").json()["url"]).query)
+    with httpx.Client(trust_env=False) as http:
+        http.get(read_flow["redirect_uri"][0], params={"state":read_flow["state"][0], "code":"test-code"}).raise_for_status()
+    for _ in range(100):
+        if not google.status()["pending"]:
+            break
+        time.sleep(0.01)
+    assert google.status()["error"] and not token.exists()
 
 
 def test_cursor_recovery_and_account_isolation(client, monkeypatch):

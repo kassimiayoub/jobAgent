@@ -3,6 +3,7 @@ import secrets
 import re
 from threading import Lock
 from app.gmail.google import Google
+from app.gmail.models import Outgoing
 from app.calendar.google import CalendarGoogle
 from app.calendar.api import router as calendar_router
 from app.telegram.api import router as telegram_router
@@ -15,9 +16,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
-from sqlalchemy import select, text
+from sqlalchemy import select, text, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -81,6 +83,7 @@ def create_app(directory: Path | None = None, *, frontend: Path | None = None) -
             app.state.telegram.start()
             try:
                 with Session(app.state.engine) as session, session.begin():
+                    session.execute(update(Outgoing).where(Outgoing.state == "sending").values(state="uncertain"))
                     session.add(Activity(message="Workspace service started", created_at=datetime.now(UTC)))
                 yield
             finally:
@@ -90,7 +93,38 @@ def create_app(directory: Path | None = None, *, frontend: Path | None = None) -
                 app.state.engine.dispose()
 
     origins = ORIGINS if frontend is None else [origin for origin in ORIGINS if origin.endswith(":8000")]
-    app = FastAPI(title="JobAgent", version="0.1.0", lifespan=lifespan)
+    app = FastAPI(title="JobAgent", version="0.1.0", docs_url=None, redoc_url=None, lifespan=lifespan)
+    @app.get("/docs", include_in_schema=False)
+    @app.get("/redoc", include_in_schema=False)
+    def documentation():
+        return get_swagger_ui_html(
+            openapi_url="/openapi.json", title="JobAgent API",
+            swagger_js_url="/docs-assets/swagger-ui-bundle.js",
+            swagger_css_url="/docs-assets/swagger-ui.css", swagger_favicon_url="data:,",
+            swagger_ui_parameters={"validatorUrl": None, "queryConfigEnabled": False},
+        )
+
+    @app.get("/docs-assets/{name}", include_in_schema=False)
+    def documentation_asset(name: str):
+        if name not in {"swagger-ui-bundle.js", "swagger-ui.css"}:
+            raise HTTPException(404)
+        path = Path(__file__).resolve().parents[2] / "frontend/node_modules/swagger-ui-dist" / name
+        if not path.is_file():
+            raise HTTPException(503, "Install the locked frontend dependencies.")
+        return FileResponse(path)
+
+    @app.middleware("http")
+    async def browser_policy(request: Request, call_next):
+        response = await call_next(request)
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        policy = "frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+        if request.url.path in {"/docs", "/redoc"}:
+            policy += "; default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'"
+        response.headers["Content-Security-Policy"] = policy
+        return response
+
     app.include_router(router)
     app.include_router(agent_router)
     app.include_router(gmail_router)

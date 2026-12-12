@@ -1,4 +1,5 @@
 import asyncio
+import secrets
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -28,7 +29,8 @@ def unlock(request: Request, response: Response):
 
 
 @router.post("/lock", status_code=204)
-def lock(response: Response):
+def lock(request: Request, response: Response):
+    request.app.state.browser_session = secrets.token_urlsafe(32)
     response.delete_cookie("jobagent_profile", path="/api/profile")
 
 
