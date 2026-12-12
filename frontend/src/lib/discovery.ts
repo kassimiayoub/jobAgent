@@ -53,6 +53,7 @@ export type Run = {
     added: number
     existing: number
     filtered: number
+    rejections?: Record<string, number>
     error?: string
   }[]
 }

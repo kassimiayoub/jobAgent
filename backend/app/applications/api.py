@@ -35,6 +35,7 @@ from app.discovery.service import event
 from app.documents import api as document_api
 from app.documents.knowledge import preference
 from app.documents.content import Generation, Options, draft, recommended
+from app.documents.quality import quality_review
 from app.profile.store import verified_entries
 from app.documents.models import Document
 from app.matching.api import inputs as match_inputs, matching_records, match_signature
@@ -115,8 +116,9 @@ def seed(db, app, job, request, *, selected=None, language=None):
                 document_api.read_document(doc, request).decode()
                 if doc
                 else draft(
-                    Options(job_id=job.id, language=language, kind=kind), relevant, job,
-                    attachments=kind == "email" and bool(app.cv_id or app.letter_id), style=preference(db).style,
+                    Options(job_id=job.id, language=language, kind=kind, attachments=frozenset(
+                        attachment for attachment, key in (("cv", app.cv_id), ("letter", app.letter_id)) if key
+                    )), relevant, job, style=preference(db).style,
                 )
             )
     verified = {fold(a.question).rstrip("?"): a.answer for a in answer_memory(db)}
@@ -281,8 +283,8 @@ def detail(key: int, request: Request):
         analysis = job.analysis if analysis_state == "current" else evaluate(job, match_records)
         gaps = missing(app)
         requirement_warnings = list(dict.fromkeys(analysis["concerns"] + analysis.get("unresolved_requirements", [])))
-        quality_warnings = sorted({issue for doc in selected_docs for issue in (doc.quality_issues or [])})
-        warnings = list(quality_warnings)
+        quality_warnings = sorted({issue for doc in selected_docs for issue in quality_review(doc)["blocking"]})
+        warnings = quality_warnings + sorted({issue for doc in selected_docs for issue in quality_review(doc)["suggestions"]})
         if not app.letter_id:
             warnings.append("Generate or select a motivation letter PDF if the employer requests one.")
         for doc in selected_docs:

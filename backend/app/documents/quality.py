@@ -12,10 +12,11 @@ PRIVATE = re.compile(
     re.IGNORECASE,
 )
 PLACEHOLDER = re.compile(r"\[(?:candidate name|nom du candidat|company|entreprise|date|intitulé)\]", re.IGNORECASE)
+RAW = re.compile(r"(?:^|\n)\s*(?:wording_(?:fr|en)|verified|source_label|responsibilities|technologies|details)\s*:", re.I)
 
 
 def public_text(text):
-    return not (PRIVATE.search(text) or PLACEHOLDER.search(text) or " | " in text)
+    return not (PRIVATE.search(text) or PLACEHOLDER.search(text) or " | " in text or RAW.search(text))
 
 
 def distinct_lines(values):
@@ -50,8 +51,96 @@ async def pdf_pages(data):
 
 
 def layout_warnings(pages, kind):
-    if len(pages) > (1 if kind == "letter" else 2):
-        return ["Review the page count. The document exceeds its page target."]
-    if len(pages) == 2 and len(pages[-1].split()) < 35:
+    if kind == "cv" and len(pages) == 2 and len(pages[-1].split()) < 55:
         return ["Review the layout. A short section appears alone on the last page."]
+    if len(pages) > 1:
+        return ["Review the page count. The document exceeds its page target."]
     return []
+
+
+def sentences(text):
+    for part in re.split(r"\n+|(?<=[.!?])\s+(?=[A-ZÀ-ÖØ-Þ])", text):
+        if part.strip():
+            yield part.strip()
+
+
+def repeated(text):
+    seen = set()
+    for line in sentences(text):
+        key = " ".join(re.findall(r"\w+", line.casefold()))
+        if len(key.split()) < 4:
+            continue
+        if key in seen:
+            return True
+        seen.add(key)
+    return False
+
+
+LANGUAGE_MARKERS = {
+    "en": re.compile(r"\b(?:j[’']ai|je (?:suis|vous|souhaite|reste)|nous avons|mon expérience|les missions|mise en œuvre|développement de|à votre disposition)\b", re.I),
+    "fr": re.compile(r"\b(?:I (?:am|have|worked|built|implemented|developed)|my (?:experience|training)|academic training|dear hiring team|kind regards|currently studying|developed a|built an?|implemented (?:a|an|the)|worked on)\b", re.I),
+}
+
+
+def document_quality(options, records, job, plan, *, payload=None, text="", edited=False, limits):
+    blocking, suggestions = [], []
+    present = {row.section for row in records if public_text(row.value)}
+    if "name" not in present or (options.kind in {"cv", "letter"} and not present & {"email", "phone"}):
+        blocking.append("Include the candidate name and a verified contact method.")
+    reviewed = [row.fields.get("wording_" + options.language, "") for row in records]
+    if any(not public_text(text) or RAW.search(text) for text in reviewed):
+        blocking.append("Reviewed wording contains private notes, unresolved placeholders or raw field labels. Correct it in the profile.")
+    if payload is not None:
+        if not payload.get("positioning"):
+            blocking.append("Add a professional title below the candidate name.")
+        sections = payload["cv"]["sections"]
+        summary = next(iter(sections.get("Profil" if options.language == "fr" else "Profile", [])), "")
+        if len(summary.split()) > limits["summary_words"]:
+            blocking.append("The CV profile is too long. Review the summary and preserve distinct verified facts.")
+        elif len(summary.split()) > limits["preferred_summary_words"]:
+            suggestions.append("Consider a shorter CV profile.")
+        bullets = [line for items in sections.values() for item in items if isinstance(item, dict)
+                   for line in item.get("bullets", [])]
+        text = "\n".join([summary, *bullets])
+        if any(repeated(value) for value in reviewed):
+            suggestions.append("Review repeated wording in the original profile. Exact duplicate summary sentences and bullet lines are compacted.")
+        if not present & {"education", "experience", "project"}:
+            blocking.append("Include verified education, experience or project evidence in the CV.")
+        if job and not plan.evidence:
+            suggestions.append("Review whether the CV includes a localized contribution relevant to this posting.")
+    else:
+        paragraphs = text.strip().split("\n\n")
+        opening = ("Objet", "Madame, Monsieur,") if options.language == "fr" else ("Subject", "Dear ")
+        if (len(paragraphs) < 5 or not re.match(rf"^{opening[0]}\s*:\s*\S", paragraphs[0])
+                or not paragraphs[1].startswith(opening[1]) or len(paragraphs[-1].splitlines()) < 2):
+            blocking.append("Include a subject, greeting, complete body paragraphs and a signed closing.")
+        if any(len(part.split()) < 5 or not part.rstrip().endswith((".", "!", "?")) for part in paragraphs[2:-1]):
+            blocking.append("Review fragmented body paragraphs.")
+        if len(paragraphs) < 6 or not (plan.evidence or plan.education or plan.skills):
+            blocking.append("Include a complete paragraph with relevant verified candidate evidence.")
+        if edited:
+            blocking.append("This draft contains owner edits. Review its claims and language against the selected evidence.")
+        if job and (not plan.target or not plan.employer):
+            blocking.append("Check the job title and employer for the application.")
+        if job and (not plan.duties or not any(example.duties or example.technologies for example in plan.evidence)):
+            suggestions.append("Personalization is weak. Add a reviewed contribution linked to a specific duty from the posting.")
+            if options.kind == "letter":
+                blocking.append("The letter needs a verified example connected to the responsibilities in the posting.")
+        if options.kind == "email" and len(text.split()) > limits["preferred_words"]:
+            suggestions.append("Consider shortening the application email.")
+        if len(paragraphs) >= 5:
+            text = "\n".join(paragraphs[2:-1])
+    if repeated(text):
+        blocking.append("Remove repeated sentences or bullets.")
+    if not public_text(text) or RAW.search(text):
+        blocking.append("Remove private verification notes, placeholders and raw database formatting.")
+    if LANGUAGE_MARKERS[options.language].search(text):
+        blocking.append("Review mixed-language prose in the selected document language.")
+    return blocking, suggestions
+
+
+def quality_review(record):
+    stored = record.quality_issues
+    if isinstance(stored, dict):
+        return stored
+    return {"blocking": stored or [], "suggestions": [], "references": {}}

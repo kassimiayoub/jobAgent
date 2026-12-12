@@ -411,6 +411,21 @@ function ManualImport() {
   )
 }
 
+const rejectionLabels: Record<string, string> = {
+  missing_fields: "missing title, employer or valid link",
+  contract: "contract mismatch",
+  location: "outside selected geography",
+  unknown_location: "location unavailable",
+  stale: "stale listings",
+  unknown_date: "publication date unavailable",
+  duration: "duration mismatch or unavailable",
+  keyword: "keyword mismatch",
+  irrelevant_role: "unrelated roles",
+  skill: "skill mismatch",
+  duplicate: "already stored",
+  unclassified: "older results without a reason",
+}
+
 function RunSources({ run }: { run: Run }) {
   return (
     <>
@@ -421,6 +436,15 @@ function RunSources({ run }: { run: Run }) {
           ? reports.reduce((sum, r) => sum + (r.distinct ?? 0), 0)
           : null
         const failures = reports.filter((r) => r.error).length
+        const rejected = reports.reduce<Record<string, number>>((counts, report) => {
+          for (const [reason, count] of Object.entries(report.rejections ?? {
+            unclassified: report.filtered,
+            duplicate: report.existing,
+          })) {
+            if (count) counts[reason] = (counts[reason] ?? 0) + count
+          }
+          return counts
+        }, {})
         return (
           <details key={source}>
             <summary>
@@ -429,6 +453,9 @@ function RunSources({ run }: { run: Run }) {
                 ? "No completed queries"
                 : `${distinct === null ? found + " query matches" : distinct + " unique listings"} · ${reports.reduce((sum, r) => sum + r.added, 0)} new · ${failures} failed or skipped`}
             </summary>
+            {Object.entries(rejected).length > 0 && (
+              <p>{Object.entries(rejected).map(([reason, count]) => `${count} ${rejectionLabels[reason] ?? reason}`).join(" · ")}</p>
+            )}
             {reports.map((r, i) => (
               <p key={i}>
                 {[r.keyword, r.location].filter(Boolean).join(" · ")} ·{" "}

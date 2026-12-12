@@ -5,7 +5,7 @@ import { Card } from "@/components/ui/card"
 import { discover, type Listing } from "@/lib/discovery"
 import { downloadProfileFile, profileRequest, ProfileError, type ProfileItem } from "@/lib/profile"
 
-type Options = { job_id: number | null; language: string; template: string; kind: string }
+type Options = { job_id: number | null; language: string; template: string; kind: string; attachments?: ("cv" | "letter")[] }
 type Draft = {
   revision: string; entries: ProfileItem[]; selected: number[]; draft: string | null
   reasons?: Record<number, string>; localization_review?: number[]; language_review?: number[]
@@ -19,6 +19,7 @@ type Document = {
   job_id: number | null
   created: string
   quality_issues?: string[]
+  quality_suggestions?: string[]
 }
 
 function send(path: string, body: unknown) {
@@ -70,7 +71,16 @@ function Preview({ doc, pdf = doc.kind === "cv" }: { doc: Document; pdf?: boolea
   }, [doc.id, doc.kind, pdf])
   return (
     <div>
-      {doc.quality_issues?.map((issue) => <p key={issue} role="status">{issue}</p>)}
+      {doc.quality_issues?.length ? (
+        <div role="status"><strong>Needs review</strong>
+          <ul>{doc.quality_issues.map((issue) => <li key={issue}>{issue}</li>)}</ul>
+        </div>
+      ) : null}
+      {doc.quality_suggestions?.length ? (
+        <div><strong>Writing suggestions</strong>
+          <ul>{doc.quality_suggestions.map((issue) => <li key={issue}>{issue}</li>)}</ul>
+        </div>
+      ) : null}
       <h3>
         {doc.kind.toUpperCase()} · {doc.language.toUpperCase()} · Version {doc.version}
       </h3>
@@ -254,6 +264,20 @@ export function CVStudio() {
               </label>
             )}
           </div>
+          {options.kind === "email" && (
+            <fieldset>
+              <legend>Intended attachments</legend>
+              {(["cv", "letter"] as const).map((kind) => (
+                <label key={kind}>
+                  <input type="checkbox" checked={options.attachments?.includes(kind) ?? false}
+                    onChange={(e) => update("attachments", e.target.checked
+                      ? [...(options.attachments ?? []), kind]
+                      : options.attachments?.filter((item) => item !== kind))} />
+                  {kind === "cv" ? "CV" : "Motivation letter"}
+                </label>
+              ))}
+            </fieldset>
+          )}
           <button onClick={() => prepared.mutate()}>Prepare draft</button>
         </fieldset>
         {jobs.error && <ErrorMessage error={jobs.error} />}

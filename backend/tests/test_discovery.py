@@ -61,6 +61,7 @@ def test_api_discovery(client):
         "added": 1,
         "existing": 1,
         "filtered": 1,
+        "rejections": {"duplicate": 1, "missing_fields": 1},
     }
     job = client.get(
         BASE + "/jobs", params={"q": "backend", "location": "Casa"}

@@ -19,15 +19,16 @@ from app.documents.content import (
     Generation,
     Options,
     SECTIONS,
+    build_plan,
     cv_data,
     draft,
     selection,
     localization_review,
 )
 from app.documents.models import Document
-from app.documents.knowledge import PreferenceEdit, WritingPreference, preference, retrieve
+from app.documents.knowledge import PreferenceEdit, WritingPreference, preference, retrieve, rules
 from app.documents.render import render_pdf
-from app.documents.quality import layout_warnings, pdf_pages, public_text
+from app.documents.quality import document_quality, layout_warnings, pdf_pages, public_text, quality_review
 from app.profile.store import verified_entries
 from app.matching.rules import VERSION as MATCH_VERSION, evaluate
 from app.profile.languages import needs_language_review
@@ -45,7 +46,7 @@ def inputs(db, options):
     context = [job.title, job.company, job.location, job.description] if job else None
     checksum = hashlib.sha256(
         json.dumps(
-            ["document-v4", MATCH_VERSION, retrieve(job, options.language)["version"], preference(db).style, context, [r.model_dump() for r in records]], sort_keys=True
+            ["document-v5", MATCH_VERSION, retrieve(job, options.language)["version"], preference(db).style, context, [r.model_dump() for r in records]], sort_keys=True
         ).encode()
     ).hexdigest()
     return job, records, checksum
@@ -55,7 +56,12 @@ def metadata(row):
     return {
         k: getattr(row, k)
         for k in ("id", "version", "kind", "language", "template", "job_id", "created")
-    } | {"pdf_available": row.kind == "cv" or bool(row.pdf_sha256), "quality_issues": row.quality_issues or []}
+    } | {
+        "pdf_available": row.kind == "cv" or bool(row.pdf_sha256),
+        "quality_issues": quality_review(row)["blocking"],
+        "quality_suggestions": quality_review(row)["suggestions"],
+        "evidence_references": quality_review(row)["references"],
+    }
 
 
 def root(request):
@@ -116,15 +122,19 @@ def prepare(options: Options, request: Request):
         reasons = selection(records, job, analysis)
         selected = list(reasons)
         indexed = {r.id: r for r in records}
+        chosen = [indexed[i] for i in selected]
+        style = preference(db).style
+        plan = build_plan(options, chosen, job, style=style)
         return dict(
             revision=revision,
             entries=records,
             selected=selected,
             reasons=reasons,
-            knowledge=retrieve(job, options.language),
+            knowledge=retrieve(job, options.language, options.kind),
+            evidence_references=plan.references(options.kind),
             localization_review=localization_review(records, options.language),
             language_review=[r.id for r in records if r.section == "language" and needs_language_review(r.value)],
-            draft=draft(options, [indexed[i] for i in selected], job, style=preference(db).style)
+            draft=draft(options, chosen, job, plan=plan)
             if options.kind != "cv"
             else None,
         )
@@ -149,19 +159,30 @@ async def generate(options: Generation, request: Request):
             ):
                 raise HTTPException(422, "Select distinct verified profile entries")
             chosen = [indexed[i] for i in options.entries]
-            issues = []
-            if localization_review(chosen, options.language) and options.kind == "cv":
-                issues.append("Some verified descriptions need reviewed wording in this language.")
+            plan = build_plan(options, chosen, job, style=preference(db).style)
+            payload = None
+            edited = False
+            value = ""
             if options.kind == "cv":
                 if not any(r.section == "name" for r in chosen):
                     raise HTTPException(422, "Select a verified name for the CV")
-                payload = cv_data(options, chosen, job)
+                payload = cv_data(options, chosen, job, plan=plan)
                 if not payload["cv"]["sections"]:
                     raise HTTPException(422, "Select at least one CV section")
             else:
-                data = (options.draft or draft(options, chosen, job, style=preference(db).style)).encode()
-                if not public_text(data.decode()):
+                generated = draft(options, chosen, job, plan=plan)
+                value = options.draft or generated
+                edited = bool(options.draft and options.draft.strip() != generated)
+                if not public_text(value):
                     raise HTTPException(422, "Remove private notes, unresolved placeholders and raw field separators.")
+                data = value.encode()
+            issues, suggestions = document_quality(
+                options, chosen, job, plan, payload=payload, text=value, edited=edited,
+                limits=rules()["documents"][options.kind],
+            )
+            if options.kind == "cv" and localization_review(chosen, options.language):
+                issues.append("Some verified descriptions need reviewed wording in this language.")
+            references = {} if edited else plan.references(options.kind)
         directory = root(request)
         pdf = None
         if options.kind in {"cv", "letter"}:
@@ -171,7 +192,7 @@ async def generate(options: Generation, request: Request):
                     pages = await pdf_pages(data)
                     if len(pages) > 1 and not options.template.endswith("-compact"):
                         compact = options.model_copy(update={"template": "engineeringresumes-compact"})
-                        shorter = await render_pdf(cv_data(compact, chosen, job), directory)
+                        shorter = await render_pdf(cv_data(compact, chosen, job, plan=plan), directory)
                         shorter_pages = await pdf_pages(shorter)
                         if len(shorter_pages) < len(pages):
                             data, pages = shorter, shorter_pages
@@ -179,7 +200,10 @@ async def generate(options: Generation, request: Request):
                 else:
                     header = [record.value for section in ("name", "email", "phone")
                               for record in chosen if record.section == section and public_text(record.value)]
-                    pdf = await render_pdf({"letter": data.decode(), "header": header}, directory)
+                    pdf = await render_pdf({
+                        "letter": value, "header": header, "employer": plan.employer, "language": options.language,
+                        "date": datetime.now(UTC).date().isoformat(),
+                    }, directory)
                     issues.extend(layout_warnings(await pdf_pages(pdf), options.kind))
             except (ValueError, TimeoutError, OSError):
                 raise HTTPException(
@@ -216,7 +240,7 @@ async def generate(options: Generation, request: Request):
                     job_id=options.job_id,
                     created=datetime.now(UTC),
                     input_revision=revision,
-                    quality_issues=issues,
+                    quality_issues={"blocking": issues, "suggestions": suggestions, "references": references},
                     pdf_sha256=hashlib.sha256(pdf).hexdigest() if pdf else None,
                 )
                 write_file(path, data)

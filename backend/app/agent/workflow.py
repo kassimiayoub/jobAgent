@@ -18,6 +18,7 @@ from app.profile.store import verified_entries
 from app.documents import api as documents
 from app.documents.content import Generation, Options
 from app.documents.models import Document
+from app.documents.quality import quality_review
 from app.gmail import api as gmail
 from app.matching import api as matching
 
@@ -74,7 +75,8 @@ async def prepare_package(ctx, key):
     revision = None
     for field, kind in ATTACHMENTS.items():
         ctx.check(f"Preparing {kind} for opportunity {key}")
-        options = Options(job_id=key, language=policy.language, template=policy.template, kind=kind)
+        intended = frozenset(attachment for item, attachment in ATTACHMENTS.items() if item in selected)
+        options = Options(job_id=key, language=policy.language, template=policy.template, kind=kind, attachments=intended)
         plan = documents.prepare(options, request)
         if revision and revision != plan["revision"]:
             raise HTTPException(409, "Profile changed during preparation.")
@@ -82,17 +84,19 @@ async def prepare_package(ctx, key):
         if kind == "cv":
             localization = bool(set(plan["selected"]) & set(plan["localization_review"]))
         with Session(state.engine) as db:
-            stmt = select(Document.id).where(Document.job_id == key, Document.kind == kind,
+            stmt = select(Document).where(Document.job_id == key, Document.kind == kind,
                 Document.input_revision == revision, Document.language == policy.language,
                 Document.template == policy.template, Document.deleted.is_(False))
             if kind == "letter":
                 stmt = stmt.where(Document.pdf_sha256.is_not(None))
             existing = db.scalar(stmt.order_by(Document.id.desc()).limit(1))
-        if existing is None:
-            result = await documents.generate(Generation(**options.model_dump(), entries=plan["selected"],
-                                               revision=revision, draft=plan["draft"]), request)
-            existing = result["id"]
-        selected[field] = existing
+            if kind == "email" and existing and documents.read_document(existing, request).decode() != plan["draft"]:
+                existing = None
+        if existing:
+            selected[field] = existing.id
+        else:
+            result = await documents.generate(Generation(**options.model_dump(), entries=plan["selected"], revision=revision), request)
+            selected[field] = result["id"]
     ctx.check("Staging package for owner review")
     with write(state.engine) as db:
         job = db.scalar(candidates(db, policy).where(Job.id == key, Job.state == "shortlisted"))
@@ -114,7 +118,7 @@ async def prepare_package(ctx, key):
         db.add(app)
         db.flush()
         applications.seed(db, app, job, request, selected=attached, language=policy.language)
-        issues = {issue for doc in attached.values() for issue in (doc.quality_issues or [])}
+        issues = {issue for doc in attached.values() for issue in quality_review(doc)["blocking"]}
         if issues:
             app.notes += " " + " ".join(sorted(issues))
         if not missing(app) and not issues and not (job.analysis.get("unresolved_requirements") or job.analysis["concerns"]):

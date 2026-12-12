@@ -51,13 +51,18 @@ def test_review_workflow(client, monkeypatch):
     c = client
     monkeypatch.setenv("JOBAGENT_MATCH_PROVIDER", "rules")
     save(c, "name", "Synthetic Candidate")
+    save(c, "email", "candidate@example.org")
     save(c, "skill", "Python")
+    save(c, "project", "Booking API", fields={
+        "responsibilities": "Implemented request validation for a REST API in Python.",
+        "wording_en": "Implemented request validation for a REST API in Python.",
+    })
     configure(c, mode="autonomous", presets=[preset(c)], minimum_score=1, language="en",
               analysis_limit=1, daily_packages=1)
     calls = []
     async def fetch(*args):
         calls.append(1)
-        data = ROW | {"plain": "Required: Python."}
+        data = ROW | {"plain": "Responsibilities: Develop REST API endpoints. Required: Python."}
         return {"rows": [data, data, data | {"id": "other", "job_url": "https://example.org/other",
                                              "title": data["title"] + " II"}]}
     c.app.state.discovery.fetch = fetch

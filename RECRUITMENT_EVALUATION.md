@@ -39,3 +39,41 @@ The isolated backend and render subprocess sampled **107 MiB idle and 191 MiB pe
 - Direct LinkedIn and Indeed search remains unavailable to this installation through the documented partner paths. Manual import accepts direct listing URLs and pasted descriptions. Automatic Gmail alert extraction and provider-specific synchronization dashboards remain pending permission verification. Regional boards without a verified permitted integration use manual import. [LinkedIn posting API](https://learn.microsoft.com/en-us/linkedin/talent/job-postings/api/overview) · [Indeed publisher integration](https://docs.indeed.com/indeed-plus/publisher-js-plugin)
 - Scheduled Google REST access is gated from 1 February 2027 pending a supported access path. No internal-use exception was assumed. [Google Workspace quota and agent access guidance](https://developers.google.com/workspace/guides/quota-usage-tiers)
 - Production migrations and restart remain pending. The production service stayed stopped. Migrations ran only in synthetic workspaces, and no real integration actions were exercised.
+
+## Focused writing quality checkpoint
+
+The earlier handbook influenced which skills were listed. The previous generator did most of its writing from fixed prompts and sentence fragments. The revised planner uses the handbook’s role titles, ordered responsibility topics, skill priorities and document limits during generation. It ranks project and experience contributions against the posting, selects reviewed wording in the requested language, and stores candidate fact IDs, responsibility excerpts and their connections with the protected document record. For example, the backend letter brings request validation and integration tests forward. The DevOps letter uses the verified Docker and release documentation examples. The letters use the company name and responsibilities from the stored posting. Neutral wording covers cases without verified personal motivation.
+
+CVs have a role heading, a coherent profile, action-oriented contributions, broader verified skills and separately attributed project or work technologies. The renderer keeps selectable text, the blue heading palette and A4 page size. The letter adds a candidate header, date, employer, subject and paragraph spacing. Email drafts name only the attachments selected in CV Studio or intended in the staged package. Written and rendered quality checks produce separate blockers and writing suggestions. Edited prose carries an evidence review blocker because the generator cannot certify its claims. Missing localized wording and weak letter evidence can block readiness. The one-page retry tightens spacing while retaining typography and content. Exact duplicate sentences and bullets can be removed with a review suggestion. Distinct facts in lengthy content remain available for review.
+
+### Review packages
+
+| Synthetic role | French | English |
+| --- | --- | --- |
+| Backend development internship | [CV](output/recruitment-quality/review-packages/backend-fr/cv.pdf) · [Letter](output/recruitment-quality/review-packages/backend-fr/letter.pdf) · [Email](output/recruitment-quality/review-packages/backend-fr/email.txt) | [CV](output/recruitment-quality/review-packages/backend-en/cv.pdf) · [Letter](output/recruitment-quality/review-packages/backend-en/letter.pdf) · [Email](output/recruitment-quality/review-packages/backend-en/email.txt) |
+| DevOps internship | [CV](output/recruitment-quality/review-packages/devops-fr/cv.pdf) · [Letter](output/recruitment-quality/review-packages/devops-fr/letter.pdf) · [Email](output/recruitment-quality/review-packages/devops-fr/email.txt) | [CV](output/recruitment-quality/review-packages/devops-en/cv.pdf) · [Letter](output/recruitment-quality/review-packages/devops-en/letter.pdf) · [Email](output/recruitment-quality/review-packages/devops-en/email.txt) |
+
+All eight synthetic PDFs are selectable one-page A4 documents. Adjacent review reports retain the evidence references and check results. The separate [English renderer stress sample](output/recruitment-quality/review-packages/stress-en-lossless/cv.pdf) intentionally keeps repeated text across two pages and retains the final sentence. In CV Studio, the duplicate-summary fixture compacts to one page. A different fixture retains distinct facts and triggers review for excessive summary length. These checks cover mechanical quality. The owner’s editorial assessment is pending.
+
+A private Devoteam #4 comparison is in the ignored `data/recruitment-review-devoteam-4/` directory. It contains both languages, with two one-page PDFs and an email per language. Existing profile access authorized a disposable snapshot copied from a read-only SQLite connection. The original database, application versions, documents and credentials were outside the generation target. The CV and letter reports in both languages flag missing reviewed evidence or wording. No production migration or restart was performed.
+
+### Local qwen3:0.6b benchmark
+
+Four synthetic cover-letter tasks compared the deterministic planner with a constrained Qwen rewrite against the same evidence and job duties. Each Qwen call used a two-field schema, a 2,048-token context, a 140-token output cap, thinking disabled and immediate unload. Wall time includes loading. Peak memory is the maximum sampled Ollama service cgroup usage, including the inference worker and cache. It excludes JobAgent. The deterministic column measures drafting only. [Synthetic benchmark output](output/recruitment-quality/qwen-comparison.jsonl)
+
+| Task | Deterministic | Qwen wall | Ollama peak | Editorial check of Qwen |
+| --- | ---: | ---: | ---: | --- |
+| Backend FR | 6.37 ms | 6.319 s | 913.1 MiB | Dropped the candidate contribution and asserted reliability in general terms. |
+| Backend EN | 1.99 ms | 5.913 s | 1,058.5 MiB | Retained the API contribution and connected it to the role, with repetitive wording and an unverified outcome. |
+| DevOps FR | 1.42 ms | 5.156 s | 1,129.8 MiB | Fluent and grounded. Restated the input in one sentence without the requested link to the job. |
+| DevOps EN | 1.76 ms | 5.624 s | 1,124.5 MiB | Linked to the posting by conflating test automation with deployment and release documentation. |
+
+All four responses were schema-valid and selected the correct evidence ID. All stayed broadly in the requested language. Grounding and personalization failed independently of JSON validity, and the earlier invalid-index result still applies to its index-based probe. Runtime writing therefore stays deterministic. Reviewed bilingual sentence banks and deterministic selection are the lightweight alternative for this hardware. A future owner-approved quantized 1–2B local model could be evaluated against the same cases, with grounded rewriting and memory limits as the acceptance criteria. This checkpoint used the installed model.
+
+### Discovery diagnostics
+
+New runs record the first exclusion per examined row and count duplicates separately, with per-provider totals in search history. Counts distinguish contract, geography, age, missing dates or locations, duration, role or keyword mismatch, skill filters and incomplete provider records that reach normalization. The 312 historical filtered rows remain unclassified because their original rejection reasons were never stored. Upstream parser omissions remain outside normalization counts. Verification used mocked providers.
+
+### Regression verification
+
+The complete run passed **107 backend and 16 frontend tests, ESLint, strict TypeScript and the production build**. Targeted document tests cover owner-edited claims, wrong-language prose, attachment intent, distinct contributions, excessive summaries and lossless PDF rendering. The Starlette TestClient deprecation warning remains. The responsibility matcher depends on recognizable headings and topic wording. Semantic accuracy, language register and document suitability still need owner review.

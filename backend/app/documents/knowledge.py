@@ -36,15 +36,22 @@ def rules():
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def retrieve(job, language):
+def retrieve(job, language, kind="cv"):
     data = rules()
     title = fold(job.title).replace("-", " ") if job else ""
-    role = next((key for key, item in data["roles"].items() if any(word(term, title) for term in item["terms"])), None)
+    # Explicit domains outrank broad terms such as "API" or "interface".
+    role = next((key for key in data["role_terms_priority"]
+                 if any(word(term, title) for term in data["roles"][key]["terms"])), None)
+    guide = data["roles"].get(role, {})
+    document = data["documents"][kind]
     return {
         "version": data["version"],
         "role": role,
-        "role_guidance": data["roles"].get(role, {}).get(language),
-        "skills": data["roles"].get(role, {}).get("skills", []),
+        "role_guidance": guide.get(language),
+        "positioning": guide.get("title", {}).get(language),
+        "duties": guide.get("duties", []),
+        "skills": guide.get("skills", []),
         "guidelines": [*data["common"], *data["languages"][language]],
         "example": data["examples"][language],
+        "document_example": document["example"][language],
     }

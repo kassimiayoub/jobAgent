@@ -289,7 +289,12 @@ def freshness(published):
     return "stale" if days and published < datetime.now(UTC).date() - timedelta(days=days) else "recent"
 
 
-def normalize(row, config, skills):
+def normalize(row, config, skills, *, rejections=None):
+    def reject(reason):
+        if rejections is not None:
+            rejections[reason] = rejections.get(reason, 0) + 1
+        return None
+
     title, company, location = [
         " ".join(str(row.get(k) or "").split())
         for k in ("title", "company", "location")
@@ -298,7 +303,7 @@ def normalize(row, config, skills):
     if not location and row.get("is_remote"):
         location = "Remote"
     if not title or not company or not url:
-        return None
+        return reject("missing_fields")
     desc = row.get("plain") or ""
     corpus = fold(title + " " + desc)
     role = fold(title + " " + str(row.get("job_type") or ""))
@@ -310,9 +315,9 @@ def normalize(row, config, skills):
     if not {"internship": internship or pfe, "pfe": pfe, "apprenticeship": apprentice}[
         config.kind
     ]:
-        return None
+        return reject("contract")
     if config.location and not location_matches(config.location, location, bool(row.get("is_remote"))):
-        return None
+        return reject("location" if location else "unknown_location")
     try:
         posted = date.fromisoformat(str(row.get("date_posted"))[:10])
     except ValueError:
@@ -320,21 +325,21 @@ def normalize(row, config, skills):
     if config.days and (
         not posted or posted < datetime.now(UTC).date() - timedelta(days=config.days)
     ):
-        return None
+        return reject("stale" if posted else "unknown_date")
     if config.months and not (
         row.get("min_months", 0) <= config.months <= row.get("max_months", -1)
         or re.search(rf"\b{config.months}\s*(mois|months?)\b", corpus)
     ):
-        return None
+        return reject("duration")
     tokens = [
         t
         for t in re.findall(r"[\w+#]+", fold(config.keyword))
         if t not in {"stage", "intern", "internship", "de", "en"}
     ]
     if tokens and not any(word(t, corpus) for t in tokens):
-        return None
+        return reject("irrelevant_role" if relevance_priority(title, desc) < 0 else "keyword")
     if config.skill and not word(config.skill, corpus):
-        return None
+        return reject("skill")
     from app.matching.rules import skill_key, technologies
 
     terms = technologies(title + "\n" + desc, skills)

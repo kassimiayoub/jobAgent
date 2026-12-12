@@ -78,13 +78,14 @@ def record_batch(db, run, source, cfg, response, skills, found):
         added=0,
         existing=0,
         filtered=0,
+        rejections={},
     )
     if "error" in response:
         report["error"] = response["error"]
     else:
         for row in response["rows"]:
             report["seen"] += 1
-            fields = normalize(row, cfg, skills)
+            fields = normalize(row, cfg, skills, rejections=report["rejections"])
             if fields is None:
                 report["filtered"] += 1
                 continue
@@ -93,6 +94,8 @@ def record_batch(db, run, source, cfg, response, skills, found):
                 found.add(job.id)
                 report["distinct"] += 1
             report["added" if created else "existing"] += 1
+            if not created:
+                report["rejections"]["duplicate"] = report["rejections"].get("duplicate", 0) + 1
             if report["added"] + report["existing"] >= cfg.limit:
                 break
     run.reports = [*run.reports, report]

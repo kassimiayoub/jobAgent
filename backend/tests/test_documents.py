@@ -181,7 +181,7 @@ def test_bilingual_documents_from_verified_contributions(client, tmp_path):
     assert "A4" in info and re.search(r"Pages:\s+1\b", info)
     for item in ("Profil", "Langues parlées", "Français · Courant", "Étude des systèmes distribués.",
                  "Example Lab", "Institut Exemple", "Camille Exemple", "Langages de programmation"):
-        assert item in text
+        assert item in " ".join(text.split())
     spoken = text.split("Langues parlées", 1)[1]
     assert "JavaScript" not in spoken and "C++" not in spoken
     assert text.split("Langages de programmation", 1)[1].count("JavaScript") == 1
@@ -189,11 +189,30 @@ def test_bilingual_documents_from_verified_contributions(client, tmp_path):
     _, english = save_document({"language": "en"})
     _, english_text, english_info = extract(english)
     assert tail in " ".join(english_text.split()) and "Spoken Languages" in english_text
-    assert re.search(r"Pages:\s+[2-9]", english_info)
+    assert re.search(r"Pages:\s+1\b", english_info)
+    assert any("compacted" in issue for issue in english["quality_suggestions"])
+    assert english_text.count("behind implementation") == 1
+
+    # The PDF layer itself is lossless, even when asked to render intentionally repetitive prose.
+    from app.documents.content import Options, cv_data
+    from app.documents.render import render_pdf
+    from app.profile.schema import Record
+    from asyncio import run
+
+    records = [Record.model_validate(row) for row in profile["entries"]]
+    payload = cv_data(Options(), records)
+    payload["cv"]["sections"]["Profile"] = [long_summary]
+    stress = run(render_pdf(payload, tmp_path))
+    stress_text = subprocess.check_output(["pdftotext", "-", "-"], input=stress).decode()
+    assert tail in " ".join(stress_text.split())
+    normalized = " ".join(re.sub(r"(?<=\w)[-\u00ad]\s*\n\s*(?=\w)", "", stress_text).split())
+    assert normalized.count("behind implementation") == 46
+    assert len([page for page in stress_text.split("\f") if page.strip()]) > 1
 
     letter_draft, letter = save_document({"job_id": job, "language": "fr", "kind": "letter"})
     letter_path, letter_text, letter_info = extract(letter, "?format=pdf")
-    assert "Example Employer" in letter_text and "développement de nouvelles fonctionnalités" in letter_text
+    letter_content = " ".join(letter_text.split())
+    assert "Example Employer" in letter_content and "développement de nouvelles fonctionnalités" in letter_content
     assert re.search(r"Pages:\s+1\b", letter_info)
     assert client.get(f"{BASE}/{letter['id']}/file").text == letter_draft["draft"]
     for candidate in (path, letter_path):
@@ -205,7 +224,7 @@ def test_bilingual_documents_from_verified_contributions(client, tmp_path):
         assert any(b > r + 30 and b > g + 15 for r, g, b in zip(rgb, rgb, rgb))
 
     email, _ = save_document({"job_id": job, "language": "en", "kind": "email"})
-    assert "Subject: Application — Stage Développeur Web" in email["draft"]
+    assert "Subject: Application — Web Development Internship" in email["draft"]
     assert "Dear hiring team," in email["draft"] and "JavaScript" in email["draft"]
     assert len(email["draft"]) < len(letter_draft["draft"])
     (tmp_path / "synthetic-application-email.txt").write_text(email["draft"], encoding="utf-8")

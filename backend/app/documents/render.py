@@ -35,6 +35,7 @@ async def render_pdf(payload, root):
 
 def worker():
     import re
+    from datetime import date
     import typst as compiler
     import rendercv_fonts
     from rendercv.renderer import pdf_png
@@ -42,26 +43,40 @@ def worker():
 
     payload = json.loads(Path("input.json").read_text())
     if "letter" in payload:
-        text = payload["letter"]
-        lines = text.splitlines()
+        lines = payload["letter"].splitlines()
         source = [
-            '#set page(paper: "a4", margin: (x: 24mm, y: 23mm))',
+            '#set page(paper: "a4", margin: (x: 24mm, y: 24mm))',
             '#set text(font: "Libertinus Serif", size: 11pt)',
-            '#set par(leading: 0.65em)',
+            '#set par(leading: 0.64em, spacing: 12pt)',
         ]
+
+        def line_text(value):
+            return json.dumps("".join(c for c in value if c.isprintable()), ensure_ascii=False)
+
         for index, entry in enumerate(payload.get("header", [])):
-            literal = json.dumps(" ".join(entry.split()), ensure_ascii=False)
-            source.append(f'#text(weight: "bold", {literal}) #linebreak()' if index == 0
-                          else f"#text({literal}) #linebreak()")
+            literal = line_text(" ".join(entry.split()))
+            source.append(f'#text(size: 19pt, weight: "bold", fill: rgb("#0755A4"), {literal}) #linebreak()'
+                          if index == 0 else f"#text(size: 10pt, {literal}) #linebreak()")
         source.append("")
+        if payload.get("date"):
+            day = date.fromisoformat(payload["date"])
+            french = payload.get("language") == "fr"
+            months = ("janvier février mars avril mai juin juillet août septembre octobre novembre décembre".split()
+                      if french else "January February March April May June July August September October November December".split())
+            written = (f"{day.day} {months[day.month - 1]} {day.year}" if french
+                       else f"{months[day.month - 1]} {day.day}, {day.year}")
+            source.extend([f"#align(right, text({line_text(written)}))", ""])
+        if employer := payload.get("employer"):
+            source.extend([f'#text(weight: "semibold", {line_text(employer)})', ""])
         for index, line in enumerate(lines):
             if not line.strip():
                 source.append("")
                 continue
-            literal = json.dumps("".join(c for c in line if c.isprintable()), ensure_ascii=False)
+            literal = line_text(line)
             source.append(f'#text(fill: rgb("#0755A4"), weight: "bold", {literal})'
                           if index == 0 and line.startswith(("Subject:", "Objet :"))
-                          else f"#text({literal}) #linebreak()")
+                          else f"#text({literal}) #linebreak()" if index + 1 < len(lines) and lines[index + 1].strip()
+                          else f"#text({literal})")
         Path("result.typ").write_text("\n".join(source))
         compiler.Compiler(
             root=Path.cwd(), font_paths=rendercv_fonts.paths_to_font_folders
@@ -69,6 +84,7 @@ def worker():
         return
 
     values = {}
+    separator = " : " if payload.get("locale", {}).get("language") == "french" else ": "
 
     def literal(value):
         return json.dumps("".join(c for c in value if c.isprintable()), ensure_ascii=False)
@@ -81,7 +97,7 @@ def worker():
     def structured(value):
         title = f"#strong(text({literal(value['title'])}))"
         if value.get("inline"):
-            return title + f" #text({literal(': ' + value['inline'])})"
+            return title + f"#text({literal(separator + value['inline'])})"
         parts = [title]
         if value.get("subtitle"):
             parts.append(f"#text({literal(value['subtitle'])})")
@@ -92,7 +108,14 @@ def worker():
 
     cv = payload["cv"]
     cv["name"] = placeholder(cv["name"])
-    if cv["headline"]:
+    if positioning := payload.pop("positioning", ""):
+        headline = f'#text(size: 13pt, weight: "semibold", {literal(positioning)})'
+        if cv["headline"]:
+            headline += f' #linebreak() #text(size: 10pt, {literal(cv["headline"])})'
+        key = placeholder(positioning)
+        values[key] = (values[key][0], headline)
+        cv["headline"] = key
+    elif cv["headline"]:
         cv["headline"] = placeholder(cv["headline"])
     cv["sections"] = {
         label: [placeholder(item) for item in items]

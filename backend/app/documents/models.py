@@ -20,4 +20,4 @@ class Document(Base):
     deleted: Mapped[bool] = mapped_column(default=False)
     input_revision: Mapped[str | None]
     pdf_sha256: Mapped[str | None]
-    quality_issues: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    quality_issues: Mapped[dict | list | None] = mapped_column(JSON, nullable=True)
