@@ -1,15 +1,22 @@
 import hashlib
 import json
-import os
 from fastapi import APIRouter, HTTPException, Request
-from sqlalchemy import text
+from sqlalchemy import func, text
 from sqlalchemy.orm import Session
 from app.discovery.models import Job
 from app.profile.store import verified_entries
 from app.matching.rules import VERSION, evaluate
-from app.matching.provider import Provider
 
 router = APIRouter(prefix="/api/profile/discovery", tags=["Matching"])
+
+
+def strong_assessment(minimum):
+    return (
+        Job.priority >= 4, ~Job.description_is_snippet, Job.match_score >= minimum,
+        Job.analysis_version == VERSION, Job.analysis_stale_reason.is_(None),
+        func.coalesce(Job.analysis["priority_label"].as_string(), "Strong opportunity") == "Strong opportunity",
+        func.coalesce(func.json_array_length(Job.analysis["required_gaps"]), 0) == 0,
+    )
 
 
 def matching_records(db):
@@ -22,13 +29,10 @@ def matching_records(db):
     )
 
 
-def match_signature(job, provider, records):
+def match_signature(job, records):
     facts = [(r.section, r.value, r.fields) for r in records]
     data = [
         VERSION,
-        os.getenv("JOBAGENT_MATCH_PROVIDER", "ollama"),
-        provider.model,
-        type(provider).__name__,
         job.title,
         job.location,
         job.description,
@@ -40,12 +44,12 @@ def match_signature(job, provider, records):
     return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
 
 
-def inputs(db, key, provider: Provider):
+def inputs(db, key):
     job = db.get(Job, key)
     if not job:
         raise HTTPException(404, "Opportunity not found")
     records = matching_records(db)
-    return job, records, match_signature(job, provider, records)
+    return job, records, match_signature(job, records)
 
 
 @router.get("/agent")
@@ -66,72 +70,29 @@ async def status(request: Request):
 
 
 @router.post("/jobs/{key}/analyze")
-async def analyze(key: int, request: Request, retry: bool = False):
+async def analyze(key: int, request: Request):
     state = request.app.state
     if state.suggestion_lock.locked():
         raise HTTPException(409, "Local analysis is busy")
     async with state.suggestion_lock:
-        provider = state.provider
         with Session(state.engine) as db:
             db.execute(text("BEGIN"))
-            job, records, signature = inputs(db, key, provider)
-            wants_local_selection = (os.getenv("JOBAGENT_MATCH_PROVIDER", "ollama") == "ollama"
-                                     and job.state == "shortlisted" and not job.description_is_snippet)
-            if job.match_key == signature and job.analysis and not (
-                wants_local_selection and (job.analysis["status"] == "Rules only"
-                                           or retry and job.analysis["status"] == "Fallback")
-            ):
+            job, records, signature = inputs(db, key)
+            if job.match_key == signature and job.analysis:
                 return job.analysis
             result = evaluate(job, records)
-            description = job.description
-            if job.description_is_snippet:
+            if job.description_is_snippet or not job.description.strip():
                 result.update(score=None, role_score=None, technical_score=None, evidence_coverage=None,
-                              assessment_scope="Provisional · provider excerpt only",
-                              basis="The excerpt does not establish the scope of the complete posting.",
+                              coverage_counts=None, assessment_scope="Provisional · incomplete listing",
+                              basis="The available text does not establish the scope of the complete posting.",
                               eligibility="Academic eligibility needs confirmation from the full listing",
+                              priority_label="Insufficient information",
                               recommendation="Potential opportunity. Review the full listing for requirements and eligibility.")
-            eligible = (
-                wants_local_selection
-                and job.priority >= 0
-                and bool(
-                    result["matching"] or result["projects"] or result["experience"]
-                )
-            )
-        result.update(status="Rules only", highlights=[], model=None)
-        if eligible:
-            state.match_job = key
-            try:
-                if not await provider.available():
-                    raise ValueError("model unavailable")
-                options = [
-                    f"{label[:75]} — {excerpt[:99]}"
-                    for label, excerpt in result["supporting"].items()
-                    if not label.startswith("Location ·") and excerpt in description
-                ][:12]
-                if not options:
-                    raise ValueError("no grounded excerpts")
-                evidence = [
-                    s[:120]
-                    for s in (
-                        result["matching"] + result["projects"] + result["experience"]
-                    )[:8]
-                ]
-                selection = await provider.select(options, evidence)
-                if not isinstance(selection, list) or not all(isinstance(item, str) and item in options for item in selection):
-                    raise ValueError("unsupported model selection")
-                result["highlights"] = list(dict.fromkeys(selection))[:4]
-                result.update(status="AI assisted", model=provider.model)
-                state.match_error = None
-            except Exception as exc:
-                state.match_error = (
-                    f"{type(exc).__name__} during model check or inference"
-                )
-                result["status"] = "Fallback"
-            finally:
-                state.match_job = None
+        result.update(status="Rules only", highlights=[], model=None,
+                      method="Deterministic section parsing and verified profile comparison. Local AI highlights are disabled for matching.")
         with Session(state.engine) as db, db.begin():
             db.execute(text("BEGIN IMMEDIATE"))
-            job, _, current = inputs(db, key, provider)
+            job, _, current = inputs(db, key)
             if current != signature:
                 raise HTTPException(
                     409, "Profile or opportunity changed. Analyze again."

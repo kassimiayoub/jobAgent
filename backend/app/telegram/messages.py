@@ -16,6 +16,7 @@ from app.discovery.rules import freshness, safe_url
 from app.gmail.models import Mailbox, Message
 from app.gmail.classify import BROADCAST, broadcast_category
 from app.matching.rules import VERSION
+from app.matching.api import strong_assessment
 from app.telegram.models import Delivery
 
 LOCAL = "http://127.0.0.1:" + ("8000" if os.getenv("JOBAGENT_PRODUCTION") == "1" else "5173")
@@ -76,11 +77,12 @@ def analysis_hint(job):
             return "Insufficient evidence · description unavailable · eligibility unconfirmed"
         return "Potential opportunity · analysis pending or needs refresh"
     matches = len(analysis.get("matching", []))
-    gaps = len(analysis.get("required_gaps", []))
+    gaps = len(analysis.get("required_gaps", [])) + len(analysis.get("required_competency_gaps", []))
     posted = set(analysis.get("required_skills", []))
     review = [clean(label, 60) for label in analysis.get("required_gaps", []) if label in posted][:3]
-    counts = f"{matches} matching verified skills · {gaps} mandatory skills to check"
-    prefix = "Provider excerpt only · " if job.description_is_snippet else ""
+    counts = f"{matches} matching verified skills · {gaps} mandatory criteria to check"
+    prefix = ("Provider excerpt only · " if job.description_is_snippet else
+              clean(analysis["priority_label"]) + " · " if analysis.get("priority_label") else "")
     return (prefix + counts + (" · Review posting requirements: " + ", ".join(review) if review else "")
             + " · " + clean(analysis.get("eligibility", "Eligibility needs confirmation")))
 
@@ -161,9 +163,7 @@ def notification_events(db, cfg, cursor, now, gmail_owner, match_error, scope=No
     if "high_match" in settings:
         key = literal("match:") + cast(Job.id, String)
         jobs = db.scalars(select(Job).where(
-            Job.priority >= 4, Job.state != "dismissed", ~Job.unavailable, ~Job.description_is_snippet, Job.match_score >= cfg.minimum_score,
-            Job.analysis_version == VERSION, Job.analysis_stale_reason.is_(None), func.coalesce(func.json_array_length(Job.analysis["required_gaps"]), 0) == 0,
-            ~taken(cfg.owner, key),
+            Job.state != "dismissed", ~Job.unavailable, *strong_assessment(cfg.minimum_score), ~taken(cfg.owner, key),
         ).order_by(Job.last_seen.desc(), Job.id).limit(12))
         for job in jobs:
             if freshness(job.published) != "stale" and opportunity_delivery(db, cfg.owner, job, "match", selected):
@@ -176,8 +176,7 @@ def notification_events(db, cfg, cursor, now, gmail_owner, match_error, scope=No
         if not db.scalar(select(taken(cfg.owner, key))):
             filters = (Job.published == day, Job.priority > 0, ~Job.unavailable, Job.state != "dismissed")
             relevant, strong = db.execute(select(
-                func.count(Job.id), func.count(Job.id).filter(~Job.description_is_snippet, Job.match_score >= cfg.minimum_score, Job.analysis_version == VERSION, Job.analysis_stale_reason.is_(None),
-                                          func.coalesce(func.json_array_length(Job.analysis["required_gaps"]), 0) == 0),
+                func.count(Job.id), func.count(Job.id).filter(*strong_assessment(cfg.minimum_score)),
             ).where(*filters)).one()
             if relevant:
                 shortlist = db.scalars(select(Job).where(*filters).order_by(

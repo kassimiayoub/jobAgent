@@ -16,11 +16,7 @@ def test_matching_lifecycle(client):
 
         async def select(self, requirements, evidence):
             self.calls += 1
-            assert "Python" in evidence
-            assert "private@example.org" not in str(evidence)
-            if self.calls == 1:
-                return ["unsupported requirement"]
-            return requirements[:1]
+            raise AssertionError("Opportunity analysis must not call the local model")
 
     provider = Fake()
     client.app.state.provider = provider
@@ -54,10 +50,9 @@ def test_matching_lifecycle(client):
         and provider.calls == 0
     )
     client.post(path + "/state", json={"state": "shortlisted"})
-    assert analyze()["status"] == "Fallback"
-    assert analyze()["status"] == "Fallback" and provider.calls == 1
-    assert analyze("?retry=true")["status"] == "AI assisted"
-    assert analyze()["highlights"] and provider.calls == 2
+    assert analyze() == a
+    assert analyze("?retry=true") == a and provider.calls == 0
+    assert "Deterministic" in a["method"]
     assert (
         client.get(BASE + "/jobs?sort=match_score").json()["items"][0]["match_score"]
         == a["score"]
@@ -136,7 +131,7 @@ def test_contextual_french_requirements_and_contributions(client):
     assert "IRC service" not in result["projects"]
     assert {"Role interest · Web development", "Role interest · AI", "Role interest · Automation",
             "Start · 2027", "Duration · 6 months"} <= set(result["requirements"])
-    assert any("university" in item for item in result["evidence"])
+    assert any("university" in key and state == "potential" for key, state in result["conditions"].items())
     assert not result["concerns"]
     assert "Verify start · 2027" in result["unknown"]
     assert all(excerpt in text for label, excerpt in result["supporting"].items() if not label.startswith("Location"))
@@ -222,8 +217,8 @@ def test_technical_environment_is_separate_from_standalone_required_skills():
     ))
     result = evaluate(posting, [])
     assert result["responsibilities"] == ["Design an interface."]
-    assert result["required_skills"] == ["C++", "Embedded Linux"]
-    assert result["preferred_skills"] == ["Python", "CMake"]
+    assert set(result["required_skills"]) == {"C++", "Embedded Linux", "CMake"}
+    assert result["preferred_skills"] == ["Python"]
     assert "Optional · Git" in result["requirements"]
     assert "Education · engineering school / master" in result["requirements"]
 
@@ -253,7 +248,7 @@ def test_semantic_role_evidence_keeps_team_and_transfer_scope(client, monkeypatc
 
     ai = assess("ai", "AI Engineer Internship",
                 "Responsibilities: Develop AI agents and LLM applications. Automate workflows. Qualifications: Final-year engineering student.")
-    assert 0 < ai["score"] < 100 and ai["technical_score"] is None
+    assert ai["score"] is None and ai["technical_score"] is None and 0 < ai["role_score"] < 100
     assert any(row["candidate"] == "Synthetic Docs" and row["scope"] == "team_context"
                for row in ai["role_evidence"] if row["topic"] == "AI application development")
     assert not ai["matching"] and ai["unresolved_requirements"]

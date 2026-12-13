@@ -33,6 +33,7 @@ from app.discovery.rules import (
 )
 from app.discovery.service import event, store_job
 from app.matching.rules import VERSION
+from app.matching.api import strong_assessment
 
 router = APIRouter(prefix="/api/profile/discovery", tags=["Discovery"])
 
@@ -342,12 +343,12 @@ def stats(request: Request):
                                                         "indeed-manual": "Indeed · manual"}.get(source, source)),
                          "count": count} for source, count in source_counts],
             "strong": db.scalar(select(func.count(Job.id)).where(
-                available, Job.priority >= 4, ~Job.description_is_snippet, Job.analysis_version == VERSION, Job.analysis_stale_reason.is_(None), Job.match_score >= policy.minimum_score,
-                func.coalesce(func.json_array_length(Job.analysis["required_gaps"]), 0) == 0, *([recent] if age else []),
+                available, *strong_assessment(policy.minimum_score), *([recent] if age else []),
             )),
             "review": db.scalar(select(func.count(Job.id)).where(available, Job.priority >= 0, or_(
                 Job.priority == 0, ~Job.has_description, Job.description_is_snippet, or_(func.coalesce(Job.analysis_version, "") != VERSION, Job.analysis_stale_reason.is_not(None)),
                 Job.match_score.is_(None), func.json_array_length(Job.analysis["unresolved_requirements"]) > 0,
+                func.json_array_length(Job.analysis["required_competency_gaps"]) > 0,
             ))),
             "relevant": db.scalar(
                 select(func.count(Job.id)).where(available, Job.priority > 0, *([or_(recent, Job.published.is_(None) & (Job.source == jooble.SOURCE))] if age else []))

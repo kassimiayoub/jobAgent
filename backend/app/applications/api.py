@@ -246,11 +246,10 @@ def search(
     with Session(request.app.state.engine) as db:
         rows = list(db.execute(stmt))
         records = matching_records(db)
-        provider = request.app.state.provider
         items = []
         for app, job in rows[:30]:
             item = brief(app, job)
-            if job.match_score is not None and job.match_key != match_signature(job, provider, records):
+            if job.match_score is not None and job.match_key != match_signature(job, records):
                 item["match_score"] = None
             items.append(item)
         return {"items": items, "more": len(rows) > 30}
@@ -269,7 +268,7 @@ def detail(key: int, request: Request):
                 .limit(100)
             )
         )
-        job, match_records, match_key = match_inputs(db, app.job_id, request.app.state.provider)
+        job, match_records, match_key = match_inputs(db, app.job_id)
         options = Options(job_id=app.job_id, language=app.contents["language"])
         _, _, revision = document_api.inputs(db, options)
         recommended_docs = suggestions(db, app.job_id, options.language, revision)
