@@ -2,6 +2,8 @@ import { useEffect, useState } from "react"
 import { Link, useNavigate } from "react-router-dom"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Card } from "@/components/ui/card"
+import { Badge, CompanyMark, EmptyState, SectionHeader, Skeleton } from "@/components/ui/workspace"
+import { Layers3 } from "lucide-react"
 import {
   application,
   stages,
@@ -40,11 +42,18 @@ export function TrackApplication({ job }: { job: string }) {
   )
 }
 
+function StageBadge({ stage }: { stage: Stage }) {
+  const tone = ["applied", "accepted", "approved"].includes(stage) ? "success" :
+    ["rejected", "withdrawn"].includes(stage) ? "danger" :
+    ["interview", "technical_test"].includes(stage) ? "info" : "neutral"
+  return <Badge tone={tone}>{stages[stage]}</Badge>
+}
+
 function PipelineCard({ row }: { row: ApplicationRow }) {
   return (
     <article>
-      <Link to={"/applications/" + row.id}>{row.title}</Link>
-      <p>{row.company}</p>
+      <CompanyMark name={row.company} /><div><Link to={"/applications/" + row.id}>{row.title}</Link>
+      <p>{row.company}</p></div>
     </article>
   )
 }
@@ -66,7 +75,8 @@ export function Applications() {
   const rows = list.data?.items ?? []
   return (
     <Card className="panel profile discovery">
-      <div className="profile-actions">
+      <SectionHeader title="Application pipeline" description="Follow each opportunity from preparation to your last update." />
+      <div className="toolbar segmented">
         <button aria-pressed={mode === "table"} onClick={() => setMode("table")}>
           Table
         </button>
@@ -107,11 +117,9 @@ export function Applications() {
       {list.error ? (
         <Failure error={list.error} />
       ) : list.isPending ? (
-        <p>Loading applications…</p>
+        <Skeleton label="Loading applications" />
       ) : rows.length === 0 ? (
-        <p>
-          No applications match. <Link to="/discovery">Browse internships</Link>
-        </p>
+        <EmptyState icon={Layers3} title="No applications match" action={<Link className="button" to="/discovery">Browse internships</Link>} />
       ) : mode === "board" ? (
         <div className="application-board" aria-label="Application pipeline">
           {Object.entries(stages)
@@ -151,7 +159,7 @@ export function Applications() {
                   <td>{row.location || "—"}</td>
                   <td>{row.match_score == null ? "—" : row.match_score + "/100"}</td>
                   <td>{row.documents_ready?.cv ? "CV selected" : "CV missing"} · {row.documents_ready?.letter ? "Letter selected" : "No letter"}</td>
-                  <td>{stages[row.status]}</td>
+                  <td><StageBadge stage={row.status} /></td>
                   <td>{new Date(row.updated).toLocaleDateString()}</td>
                 </tr>
               ))}
@@ -614,18 +622,18 @@ export function ApplicationDetails({ id }: { id: string }) {
       </Card>}
       <Notes key={row.notes} value={row.notes} save={(notes) => action("/notes", { notes })} />
       <Card className="panel">
-        <h2>Application history</h2>
-        {row.history.map((h) => (
-          <article key={h.id}>
+        <SectionHeader title="Application history" />
+        <ol className="application-timeline">{row.history.map((h) => (
+          <li key={h.id}>
             <b>
-              {h.action} · {stages[h.status]}
+              {h.action} <StageBadge stage={h.status} />
             </b>
             <p>
               {new Date(h.created).toLocaleString()}
               {h.detail ? " · " + h.detail : ""}
             </p>
-          </article>
-        ))}
+          </li>
+        ))}</ol>
       </Card>
     </div>
   )

@@ -2,6 +2,7 @@ import { useState } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { CheckCheck, FileText, Github, LockKeyhole, Plus } from "lucide-react"
 import { Card } from "@/components/ui/card"
+import { Badge, Skeleton } from "@/components/ui/workspace"
 import { MarkdownImport } from "@/components/MarkdownImport"
 import { ProfileEditor, type Editing } from "@/components/ProfileEditor"
 import { downloadProfileFile, loadProfile, profileRequest, ProfileError, type ProfileItem } from "@/lib/profile"
@@ -39,7 +40,7 @@ export function Profile() {
       }
     } finally {setBusy(false)}
   }
-  if (query.isPending) return <Card className="panel">Loading professional profile…</Card>
+  if (query.isPending) return <Card className="panel"><Skeleton label="Loading professional profile" /></Card>
   if (query.error instanceof ProfileError && query.error.status===401) return <Card className="panel profile">
     <form className="unlock" onSubmit={e=>{e.preventDefault(); void perform(async()=>{
       await profileRequest("/unlock",{method:"POST",headers:{"X-JobAgent-Key":key.trim()},body:""})
@@ -62,7 +63,7 @@ export function Profile() {
   const ready = data.proposals.filter(item=>item.status==="ready")
   const statusLabels = {ready:"Ready to approve", conflict:"Conflicting information", duplicate:"Duplicate", needs_review:"Needs individual review"}
   const reviewPage = Math.min(page, Math.max(0,Math.ceil(data.proposals.length/8)-1))
-  return <div className="profile"><Card className="panel completeness"><header><div><h2>Profile completeness</h2><p>{data.entries.length} verified entries</p></div><strong>{data.completeness}%</strong></header>
+  return <div className="profile"><Card className="panel completeness"><header><div><h2>Profile completeness</h2><div className="toolbar"><Badge tone="success">{data.entries.length} verified entries</Badge><Badge tone={data.proposals.length ? "warning" : "neutral"}>{data.proposals.length} pending review</Badge></div></div><strong>{data.completeness}%</strong></header>
     <progress max={100} value={data.completeness} aria-label="Profile completeness"/>
     <p>{data.missing.length ? "Still needed · "+data.missing.join(", ") : "Core professional information is complete."}</p></Card>
     <div className="profile-tabs">{["Verified profile","Import & review"].map(t=><button key={t} aria-pressed={t===tab} onClick={()=>{setTab(t);setError("");setNotice("")}}>{t}{t.startsWith("Import") && !!data.proposals.length && " ("+data.proposals.length+")"}</button>)}

@@ -2,6 +2,7 @@ import { useState } from "react"
 import { Link } from "react-router-dom"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Card } from "@/components/ui/card"
+import { Badge, SectionHeader, Skeleton } from "@/components/ui/workspace"
 import { profileRequest, ProfileError } from "@/lib/profile"
 import { application, type ApplicationRow } from "@/lib/applications"
 
@@ -58,6 +59,12 @@ const categories = [
   "uncertain",
   "unrelated",
 ]
+
+const categoryLabels: Record<string, string> = {
+  job_alert: "Job alerts", alert_confirmation: "Alert confirmations", interview: "Interviews", newsletter: "Newsletters",
+  response: "Recruiter responses", technical_test: "Technical tests", confirmation: "Application confirmations",
+}
+const categoryName = (category: string) => categoryLabels[category] ?? category.replaceAll("_", " ")
 
 async function gmail<T>(path: string, body?: unknown): Promise<T> {
   return (
@@ -377,6 +384,7 @@ function Composer({
 }
 function Mailbox({ status }: { status: Status }) {
   const cache = useQueryClient()
+  const [categoryFilter, setCategoryFilter] = useState("all")
   const [before, page] = useState<number>(),
     [selected, select] = useState<number>(),
     [app, chooseApp] = useState<number | null>(null)
@@ -418,18 +426,25 @@ function Mailbox({ status }: { status: Status }) {
       })
     },
   })
-  const mail = list.data?.find((m) => m.id === selected)
+  const available = list.data ?? []
+  const shown = categoryFilter === "all" ? available : available.filter(message => message.category === categoryFilter)
+  const mail = shown.find((m) => m.id === selected)
   return (
     <>
       <Card className="panel">
-        <h2>Recruiter messages</h2>
-        <button disabled={sync.isPending} onClick={() => sync.mutate()}>
+        <SectionHeader title="Recruiter messages" description={list.data ? `${available.length} on this page · ${available.filter(message => !message.confirmed).length} pending review` : undefined} action={
+        <button className="primary" disabled={sync.isPending} onClick={() => sync.mutate()}>
           {sync.isPending
             ? "Synchronizing…"
             : status.more
               ? "Continue synchronization"
               : "Synchronize now"}
-        </button>
+        </button>} />
+        <label>Message category<select value={categoryFilter} onChange={event => setCategoryFilter(event.target.value)}>
+          <option value="all">All categories ({available.length})</option>
+          {categories.filter(category => category !== "unrelated").map(category =>
+            <option value={category} key={category}>{categoryName(category)} ({available.filter(message => message.category === category).length})</option>)}
+        </select></label>
         {sync.data && (
           <p>
             {sync.data.added} new relevant messages{sync.data.scanned != null && ` · ${sync.data.scanned} scanned`}
@@ -440,13 +455,15 @@ function Mailbox({ status }: { status: Status }) {
           <p role="alert">{sync.error?.message ?? status.sync_error}</p>
         )}
         {list.error && <ErrorLine error={list.error} />}
-        {list.data?.length === 0 && <p>No recruitment messages on this page.</p>}
-        {list.data?.map((m) => (
+        {list.isPending && <Skeleton label="Loading inbox" />}
+        {list.data && shown.length === 0 && <p>No messages in this category on the current page.</p>}
+        {shown.map((m) => (
           <article key={m.id}>
-            <button onClick={() => select(m.id)}>{m.subject || "(No subject)"}</button>
-            <p>
-              {m.sender} · {m.category} · {m.confirmed ? "Confirmed" : "Pending review"}
-            </p>
+            <button aria-pressed={selected === m.id} onClick={() => select(m.id)}>{m.subject || "(No subject)"}</button>
+            <div className="toolbar inbox-badges"><Badge tone={m.category === "interview" ? "success" : m.category === "job_alert" ? "info" : "neutral"}>{categoryName(m.category)}</Badge>
+              <Badge tone={m.confirmed ? "success" : "warning"}>{m.confirmed ? "Confirmed" : "Pending review"}</Badge></div>
+            <small>{m.sender} · {new Date(m.received).toLocaleDateString()}</small>
+            {m.excerpt && <p className="inbox-preview">{m.excerpt}</p>}
           </article>
         ))}
         {before && <button onClick={() => page(undefined)}>Latest</button>}

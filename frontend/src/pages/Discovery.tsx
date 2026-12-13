@@ -1,3 +1,5 @@
+import { ArrowUpRight, Bookmark, ChevronLeft, Compass, Grid2X2, List, ScanSearch, SlidersHorizontal, X } from "lucide-react"
+import { Badge, CompanyMark, DisclosureLabel, EmptyState, SectionHeader, Skeleton } from "@/components/ui/workspace"
 import { TrackApplication } from "@/pages/Applications"
 import { useEffect, useState } from "react"
 import { Link, useSearchParams } from "react-router-dom"
@@ -38,6 +40,26 @@ const availabilityLabels = {
   provider_seen: "Seen in the provider feed", unverified: "Availability unverified",
 }
 
+function sourceName(source?: string) {
+  return source ? ({ "linkedin-manual": "LinkedIn · manual", "indeed-manual": "Indeed · manual", manual: "Manual import" }[source] ??
+    source[0].toUpperCase() + source.slice(1)) : "Source unspecified"
+}
+
+function EvidenceList({ items }: { items?: string[] }) {
+  return items?.length ? <ul className="evidence-list">{items.map((item, index) => <li key={index}>{item}</li>)}</ul> :
+    <p className="empty-copy">No evidence identified.</p>
+}
+
+function Compatibility({ label, value }: { label: string; value?: number | null }) {
+  return <div className="compatibility">
+    <span>{label}</span>
+    {value == null ? <strong className="unscored">Insufficient evidence</strong> : <>
+      <strong>{value}<small>/100</small></strong>
+      <meter min={0} max={100} value={value} aria-label={label} />
+    </>}
+  </div>
+}
+
 export function JobDetails({ id }: { id: string }) {
   const query = useQuery({
     queryKey: ["discovery", "detail", id],
@@ -47,130 +69,131 @@ export function JobDetails({ id }: { id: string }) {
   })
   const action = useAction()
   if (query.error) return <Failure error={query.error} />
-  if (!query.data) return <p>Loading opportunity…</p>
+  if (!query.data) return <Card className="panel"><Skeleton label="Loading opportunity" /></Card>
   const job = query.data
+  const analysis = job.analysis
+  const contract = /\bpfe\b/i.test(job.title) ? "Stage PFE" : /\b(?:alternance|apprentice)\b/i.test(job.title) ? "Apprenticeship" :
+    /\b(?:stage|stagiaire|intern|internship)\b/i.test(job.title) ? "Internship" : "Contract unspecified"
+  const sectionLinks = [["job-overview", "Overview"], ["job-duties", "Responsibilities"], ["job-fit", "Evidence"], ["job-eligibility", "Eligibility"], ["job-preparation", "Preparation"], ["job-original", "Description"]]
   return (
-    <Card className="panel profile">
-      <Link to="/discovery">← Discovery</Link>
-      <h2>{job.title}</h2>
-      <p>
-        {job.company} · {job.location} · {job.source} · {job.published ?? "Date unavailable"}
-      </p>
-      <p>Verified skills mentioned · {job.skills.join(", ") || "None found"}</p>
-      <p>Status · {job.state} · {availabilityLabels[job.availability ?? "unverified"]}
-        {job.last_verified && ` · Last seen ${new Date(job.last_verified).toLocaleDateString()}`}
-      </p>
-      <div className="profile-actions">
-        {["shortlisted", "dismissed", "discovered"].map((s, i) => (
-          <button
-            key={s}
-            disabled={action.isPending || job.state === s}
-            onClick={() => action.mutate({ path: "/jobs/" + id + "/state", body: { state: s } })}
-          >
-            {["Shortlist", "Dismiss", "Restore"][i]}
+    <div className="profile discovery job-details">
+      <Link className="back-link" to="/discovery"><ChevronLeft size={16} aria-hidden="true" /> Internship discovery</Link>
+      <Card className="panel job-hero">
+        <div className="job-hero-content">
+          <CompanyMark name={job.company} />
+          <div><div className="toolbar"><Badge>{contract}</Badge><Badge tone={job.availability === "unavailable" || job.freshness === "stale" ? "warning" : "neutral"} dot>{availabilityLabels[job.availability ?? "unverified"]}</Badge></div>
+            <h1>{job.title}</h1>
+            <p className="company-line">{job.company || "Employer unspecified"} <span>·</span> {job.location || "Location unspecified"}</p>
+          </div>
+        </div>
+        <dl className="job-facts">
+          <div><dt>Published</dt><dd>{job.published ?? "Date unavailable"}</dd></div>
+          <div><dt>Source</dt><dd>{sourceName(job.source)}</dd></div>
+          <div><dt>Last seen in source</dt><dd>{job.last_verified ? new Date(job.last_verified).toLocaleDateString() : "Unverified"}</dd></div>
+          <div><dt>Workplace</dt><dd>{analysis?.workplace || "Unspecified"}</dd></div>
+        </dl>
+        <div className="toolbar">
+          {job.url && <a className="button primary" href={job.url} target="_blank" rel="noopener noreferrer">
+            Original application link <ArrowUpRight size={16} aria-hidden="true" />
+          </a>}
+          <TrackApplication job={id}/>
+          <button disabled={action.isPending} onClick={() => action.mutate({
+            path: "/jobs/" + id + "/state", body: { state: job.state === "shortlisted" ? "discovered" : "shortlisted" },
+          })}><Bookmark size={15} aria-hidden="true" />{job.state === "shortlisted" ? "Remove from shortlist" : "Shortlist"}</button>
+          <details className="job-more"><summary>More actions</summary><div className="toolbar">
+            <button disabled={action.isPending} onClick={() => action.mutate({
+              path: "/jobs/" + id + "/state", body: { state: job.state === "dismissed" ? "discovered" : "dismissed" },
+            })}>{job.state === "dismissed" ? "Restore" : "Dismiss"}</button>
+            <button disabled={action.isPending} onClick={() => action.mutate({
+              path: "/jobs/" + id + "/availability", body: { unavailable: job.availability !== "unavailable" },
+            })}>{job.availability === "unavailable" ? "Clear unavailable status" : "Mark unavailable"}</button>
+            <Link className="button" to={"/cv-studio?job=" + id}>Open optional CV Studio</Link>
+          </div></details>
+        </div>
+        {action.error && <Failure error={action.error} />}
+      </Card>
+
+      {analysis && <nav aria-label="Opportunity sections" className="section-links">
+        {sectionLinks.map(([key, label]) => <a href={"#" + key} key={key}>{label}</a>)}
+      </nav>}
+      <Card className="panel" id="job-overview">
+        <SectionHeader title="Opportunity analysis" description={analysis?.assessment_scope} action={
+          <button className="secondary" disabled={action.isPending} onClick={() => action.mutate({
+            path: "/jobs/" + id + "/analyze" + (analysis?.status === "Fallback" ? "?retry=true" : ""), body: {},
+          })}><ScanSearch size={16} aria-hidden="true" />
+            {action.isPending ? "Working…" : analysis?.status === "Fallback" ? "Retry analysis" : "Analyze job"}
           </button>
-        ))}
-        <button disabled={action.isPending}
-          onClick={() => action.mutate({ path: "/jobs/" + id + "/availability", body: { unavailable: job.availability !== "unavailable" } })}>
-          {job.availability === "unavailable" ? "Clear unavailable status" : "Mark unavailable"}
-        </button>
-        <a href={job.url} target="_blank" rel="noopener noreferrer">
-          Original application link ↗
-        </a>
-      </div>
-      <Link to={"/cv-studio?job="+id}>Open optional CV Studio</Link>
-      <TrackApplication job={id}/>
-      {action.error && <Failure error={action.error} />}
-      <button
-        disabled={action.isPending}
-        onClick={() =>
-          action.mutate({
-            path:
-              "/jobs/" + id + "/analyze" + (job.analysis?.status === "Fallback" ? "?retry=true" : ""),
-            body: {},
-          })
-        }
-      >
-        {action.isPending
-          ? "Working…"
-          : job.analysis?.status === "Fallback"
-            ? "Retry analysis"
-            : "Analyze job"}
-      </button>
-      {!job.analysis && <p>{job.analysis_state === "stale" ? "Analysis needs a refresh after a matching update." : "Analysis is pending. Analyze this job or wait for the scheduled analysis."}</p>}
-      {job.analysis && (
-        <section>
-          <h3>{job.analysis.score == null ? "Match not scored" : `Match · ${job.analysis.score}/100`}</h3>
-          <p>
-            {job.analysis.basis}{job.analysis.assessment_scope ? ` · ${job.analysis.assessment_scope}` : ""} · {job.analysis.status} · {job.analysis.eligibility}
-            {job.analysis.technical_score != null && ` · Technical compatibility ${job.analysis.technical_score}/100`}
-            {job.analysis.workplace && ` · Workplace ${job.analysis.workplace.toLowerCase()}`}
-            {job.analysis.evidence_coverage != null && ` · Evidence coverage ${job.analysis.evidence_coverage}%`}
-          </p>
-          {job.analysis.recommendation && <p>{job.analysis.recommendation}</p>}
-          {job.analysis.role_score != null && <p>Role evidence · {job.analysis.role_score}/100</p>}
-          {job.analysis.conditions && Object.keys(job.analysis.conditions).length > 0 &&
-            <ul>{Object.entries(job.analysis.conditions).map(([label, state]) =>
-              <li key={label}>{label} · {state === "unknown" ? "needs confirmation" : state}</li>)}</ul>}
-          {job.analysis.technical_groups?.length ? <details>
-            <summary>Technical comparisons</summary>
-            <ul>{job.analysis.technical_groups.map((item) => <li key={item.category + item.label}>
-              <strong>{item.label}</strong> · {item.category.toLowerCase()} · {item.status}
-              <p>{item.excerpt}</p>
-            </li>)}</ul>
-          </details> : null}
-          {job.analysis.role_evidence?.length ? <details>
-            <summary>How verified evidence relates to the role</summary>
-            <ul>{job.analysis.role_evidence.map((item) => <li key={item.topic}>
-              <strong>{item.topic}</strong> · {item.scope.replaceAll("_", " ")}
-              {item.candidate && <p>{item.candidate} · {item.candidate_excerpt}</p>}
-              <p>{item.job_excerpt}</p>{item.note && <p>{item.note}</p>}
-            </li>)}</ul>
-          </details> : null}
-          {(
-            [
-              ["Posting summary", "summary"],
-              ["Responsibilities", "responsibilities"],
-              ["Required technical skills", "required_skills"],
-              ["Preferred technical skills", "preferred_skills"],
-              ["Mandatory skills to verify", "required_gaps"],
-              ["Skills without verified evidence", "missing"],
-              ["Preferred skills without verified evidence", "preferred_gaps"],
-              ["Matching skills", "matching"],
-              ["Transferable skills", "transferable"],
-              ["Review before an interview", "learning_points"],
-              ["Requirements", "requirements"],
-              ["Relevant projects", "projects"],
-              ["Relevant experience", "experience"],
-              ["Verified evidence", "evidence"],
-              ["Unknown requirements", "unknown"],
-              ["Reasons to apply", "apply"],
-              ["Concerns to review", "skip"],
-              ["CV adjustments", "adjustments"],
-              ["Motivation letter talking points", "talking_points"],
-              ["AI-selected requirements", "highlights"],
-            ] as const
-          ).filter(([, key]) => key === "missing"
-            ? job.analysis?.required_gaps === undefined && !!job.analysis?.missing.length
-            : !!job.analysis?.[key]?.length).map(([label, key]) => (
-            <div key={key}>
-              <b>{label}</b>
-              {key === "requirements" && job.analysis?.supporting ? (
-                <ul className="events">
-                  {job.analysis.requirements.map((label) => (
-                    <li key={label}><div><strong>{label}</strong><p>{job.analysis?.supporting?.[label]}</p></div></li>
-                  ))}
-                </ul>
-              ) : <p>{job.analysis?.[key]?.join(" · ") || "None identified"}</p>}
+        } />
+        {analysis ? <>
+          <h3 className="match-title">{analysis.score == null ? "Match not scored" : `Match · ${analysis.score}/100`}</h3>
+          {analysis.recommendation && <p>{analysis.recommendation}</p>}
+          <div className="compatibility-grid">
+            <Compatibility label="Technical compatibility" value={analysis.technical_score} />
+            <Compatibility label="Role evidence" value={analysis.role_score} />
+            <Compatibility label="Evidence coverage" value={analysis.evidence_coverage} />
+            <div className="compatibility"><span>Eligibility</span><strong className="unscored">{analysis.eligibility}</strong></div>
+          </div>
+          <p className="empty-copy">{analysis.basis} · {analysis.status}</p>
+          {!!analysis.summary?.length && <div className="evidence-section"><h3>Posting summary</h3><EvidenceList items={analysis.summary} /></div>}
+        </> : <EmptyState icon={ScanSearch} title={job.analysis_state === "stale" ? "Analysis needs a refresh" : "Analysis pending"}
+          description="Analyze the posting to compare its requirements and responsibilities with your verified experience." />}
+      </Card>
+
+      {analysis && <>
+        <div className="detail-grid">
+          <Card className="panel" id="job-duties">
+            <SectionHeader title="Responsibilities" /><EvidenceList items={analysis.responsibilities} />
+            <div className="evidence-section"><h3>Required qualifications</h3><EvidenceList items={analysis.required_skills} /></div>
+            <div className="evidence-section"><h3>Preferred qualifications</h3><EvidenceList items={analysis.preferred_skills} /></div>
+            {!!analysis.requirements?.length && <details className="inline-disclosure"><summary><DisclosureLabel>Original requirement excerpts</DisclosureLabel></summary>
+              <ul className="evidence-list">{analysis.requirements.map(label =>
+                <li key={label}><strong>{label}</strong>{analysis.supporting?.[label] && <p>{analysis.supporting[label]}</p>}</li>)}</ul>
+            </details>}
+          </Card>
+          <Card className="panel" id="job-fit">
+            <SectionHeader title="Candidate evidence" />
+            <div className="evidence-section"><h3>Verified matching skills</h3><EvidenceList items={analysis.matching} /></div>
+            <div className="evidence-section"><h3>Transferable skills</h3><EvidenceList items={analysis.transferable} /></div>
+            <div className="evidence-section"><h3>Missing or unverified qualifications</h3><EvidenceList items={analysis.required_gaps ?? analysis.missing} />
+              {!!analysis.preferred_gaps?.length && <><h3>Preferred skills to verify</h3><EvidenceList items={analysis.preferred_gaps} /></>}
             </div>
-          ))}
-        </section>
-      )}
-      <h3>Job description</h3>
-      <p style={{ whiteSpace: "pre-wrap" }}>
-        {job.description || "Incomplete listing. Open the original posting and paste its description using Import a job URL."}
-      </p>
-    </Card>
+            <div className="evidence-section"><h3>Relevant projects and experience</h3><EvidenceList items={[...analysis.projects, ...analysis.experience]} /></div>
+            {!!analysis.role_evidence?.length && <details className="inline-disclosure"><summary><DisclosureLabel>How evidence relates to the job</DisclosureLabel></summary>
+              <ul className="evidence-list">{analysis.role_evidence.map((item) => <li key={item.topic}>
+                <strong>{item.topic}</strong> · {item.scope.replaceAll("_", " ")}
+                {item.candidate && <p>{item.candidate} · {item.candidate_excerpt}</p>}
+                <p>{item.job_excerpt}</p>{item.note && <p>{item.note}</p>}
+              </li>)}</ul>
+            </details>}
+            {!!analysis.technical_groups?.length && <details className="inline-disclosure"><summary><DisclosureLabel>Technical comparisons</DisclosureLabel></summary>
+              <ul className="evidence-list">{analysis.technical_groups.map(item => <li key={item.category + item.label}>
+                <strong>{item.label}</strong> · {item.category.toLowerCase()} · {item.status}<p>{item.excerpt}</p>
+              </li>)}</ul>
+            </details>}
+          </Card>
+          <Card className="panel" id="job-eligibility">
+            <SectionHeader title="Eligibility and open questions" />
+            {Object.keys(analysis.conditions ?? {}).length ? <ul className="evidence-list">{Object.entries(analysis.conditions ?? {}).map(([label, state]) =>
+              <li key={label}>{label} · <Badge tone={state === "supported" ? "success" : "warning"}>{state === "unknown" ? "Needs confirmation" : state}</Badge></li>)}</ul> : <p className="empty-copy">Academic eligibility, start date, or duration may need confirmation.</p>}
+            <EvidenceList items={analysis.unknown} />
+            {!!analysis.apply?.length && <><h3>Reasons to consider</h3><EvidenceList items={analysis.apply} /></>}
+            {!!analysis.skip?.length && <><h3>Concerns to review</h3><EvidenceList items={analysis.skip} /></>}
+            {!!analysis.evidence?.length && <details className="inline-disclosure"><summary><DisclosureLabel>Verified evidence notes</DisclosureLabel></summary><EvidenceList items={analysis.evidence} /></details>}
+          </Card>
+          <Card className="panel" id="job-preparation">
+            <SectionHeader title="Prepare your application" />
+            <div className="evidence-section"><h3>CV adjustments</h3><EvidenceList items={analysis.adjustments} /></div>
+            <div className="evidence-section"><h3>Motivation letter talking points</h3><EvidenceList items={analysis.talking_points} /></div>
+            <div className="evidence-section"><h3>Interview preparation</h3><EvidenceList items={analysis.learning_points} /></div>
+            {!!analysis.highlights?.length && <><h3>Local AI-selected requirements</h3><EvidenceList items={analysis.highlights} /></>}
+          </Card>
+        </div>
+      </>}
+      <Card className="panel" id="job-original">
+        <SectionHeader title="Original job description" />
+        <p className="posting-text">{job.description || "Incomplete listing. Open the original posting and paste its description using Import a job URL."}</p>
+      </Card>
+    </div>
   )
 }
 
@@ -187,6 +210,7 @@ function SearchForm({
   const action = useAction()
   const [keywords, setKeywords] = useState((form.keywords ?? [form.keyword]).join("\n"))
   const [locations, setLocations] = useState((form.locations ?? [form.location]).join("\n"))
+  const [configurationOpen, setConfigurationOpen] = useState(!settings.previous)
   const [name, setName] = useState("")
   const [selected, selectPreset] = useState("")
   const presets = useQuery({
@@ -200,9 +224,10 @@ function SearchForm({
   })
   const [now, setNow] = useState(Date.now() / 1000)
   useEffect(() => {
+    if (!configurationOpen) return
     const timer = window.setInterval(() => setNow(Date.now() / 1000), 1000)
     return () => window.clearInterval(timer)
-  }, [])
+  }, [configurationOpen])
   const terms = keywords
     .split("\n")
     .map((s) => s.trim())
@@ -229,11 +254,14 @@ function SearchForm({
   }
   return (
     <Card className="panel">
-      <header>
-        <h2>Search configuration</h2>
-        {settings.previous && <button onClick={() => load(settings.previous!)}>Use last search</button>}
-      </header>
-      <form
+      <SectionHeader title="Search configuration" description={`${terms.length * places.length * form.sources.length} planned queries`} action={
+        <button aria-expanded={configurationOpen} aria-controls="discovery-configuration" onClick={() => setConfigurationOpen(!configurationOpen)}>
+          <SlidersHorizontal size={16} aria-hidden="true" />{configurationOpen ? "Collapse filters" : "Configure search"}
+        </button>
+      } />
+      {!configurationOpen && <p>{terms.join(" · ")} • {places.join(" · ")} • {form.sources.length} sources</p>}
+      {configurationOpen && settings.previous && <button className="previous-search" onClick={() => load(settings.previous!)}>Use last search</button>}
+      <form id="discovery-configuration" hidden={!configurationOpen}
         onSubmit={(e) => {
           e.preventDefault()
           action.mutate({ path: "/searches", body }, { onSuccess: onStart })
@@ -289,13 +317,17 @@ function SearchForm({
             </label>
           ))}
         </div>
-        <fieldset>
-          <legend>Permitted sources</legend>
+        <div className="query-chips">
+          <div className="toolbar" aria-label="Selected keywords">{terms.map((term, index) => <button key={index} type="button" className="chip" onClick={() => setKeywords(terms.filter((_, i) => i !== index).join("\n"))} aria-label={`Remove keyword ${term}`}>{term}<X size={12} aria-hidden="true" /></button>)}</div>
+          <div className="toolbar" aria-label="Selected locations">{places.map((place, index) => <button key={index} type="button" className="chip" onClick={() => setLocations(places.filter((_, i) => i !== index).join("\n"))} aria-label={`Remove location ${place}`}>{place}<X size={12} aria-hidden="true" /></button>)}</div>
+        </div>
+        <fieldset className="source-grid">
+          <legend>Automatic discovery sources</legend>
           {Object.entries(settings.sources).map(([k, name]) => {
             const state = states.data?.[k]
             const wait = Math.max(0, Math.ceil((state?.available ?? 0) - now))
             return (
-              <div className="discovery-source" key={k}>
+              <div className="discovery-source" data-selected={form.sources.includes(k)} key={k}>
                 <label className="source-check">
                   <input
                     type="checkbox"
@@ -536,6 +568,42 @@ function OtherSources() {
   )
 }
 
+function plannedQueries(run: Run) {
+  return run.config.sources.length * (run.config.keywords?.length ?? 1) * (run.config.locations?.length ?? 1)
+}
+
+function completedQueries(run: Run) {
+  return run.reports.filter(report => report.next_offset == null).length
+}
+
+function ListingStatus({ job }: { job: Listing }) {
+  return <Badge tone={job.freshness === "stale" || job.availability === "unavailable" || job.availability === "incomplete" ? "warning" :
+    job.state === "shortlisted" ? "success" : "neutral"}>{
+      job.availability === "unavailable" || job.availability === "incomplete" || job.availability === "stale" ? availabilityLabels[job.availability] :
+      job.state === "shortlisted" ? "Shortlisted" : job.state === "dismissed" ? "Dismissed" :
+      job.relevance === "uncertain" ? "Needs relevance review" : job.relevance === "irrelevant" ? "Irrelevant" : "Discovered"
+  }</Badge>
+}
+
+function MatchBadge({ job }: { job: Listing }) {
+  return <Badge tone={job.match_score == null ? "neutral" : "info"}>{
+    job.match_score == null ? (job.analysis_state === "current" ? "Insufficient evidence" :
+      job.analysis_state === "stale" ? "Needs refresh" : "Pending analysis") : job.match_score + "/100"
+  }</Badge>
+}
+
+function ListingActions({ job, action, disabled }: { job: Listing; action: ReturnType<typeof useAction>; disabled: boolean }) {
+  const decide = (state: string) => action.mutate({ path: "/jobs/" + job.id + "/state", body: { state } })
+  return <div className="toolbar listing-actions">
+    <button disabled={disabled || action.isPending} title="Analyze opportunity" onClick={() => action.mutate({ path: "/jobs/" + job.id + "/analyze", body: {} })}>Analyze</button>
+    <details><summary title="Opportunity actions">More</summary><div className="toolbar">
+      <button disabled={action.isPending} onClick={() => decide(job.state === "shortlisted" ? "discovered" : "shortlisted")}>{job.state === "shortlisted" ? "Unshortlist" : "Shortlist"}</button>
+      <button disabled={action.isPending} onClick={() => decide(job.state === "dismissed" ? "discovered" : "dismissed")}>{job.state === "dismissed" ? "Restore" : "Dismiss"}</button>
+      {job.url && <a className="button" href={job.url} target="_blank" rel="noopener noreferrer">Open listing <ArrowUpRight size={14} aria-hidden="true" /></a>}
+    </div></details>
+  </div>
+}
+
 export function Discovery() {
   const [routeParams] = useSearchParams()
   const importFromAlert = routeParams.get("import") === "alert"
@@ -546,7 +614,8 @@ export function Discovery() {
   })
   const [page, setPage] = useState(1),
     [historyPage, setHistory] = useState(1)
-  const [filters, setFilters] = useState({ q: "", location: "", state: "all", relevance: "all", sort: "priority" })
+  const [view, setView] = useState<"table" | "cards">("table")
+  const [filters, setFilters] = useState({ q: "", location: "", state: "all", relevance: "all", sort: routeParams.get("sort") === "match_score" ? "match_score" : "priority" })
   const latest = useQuery({
     queryKey: ["discovery", "runs", 1],
     queryFn: () => discover<Run[]>("/searches?page=1"),
@@ -590,7 +659,7 @@ export function Discovery() {
         <Failure error={settings.error} />
       </Card>
     )
-  if (!settings.data) return <p>Loading discovery…</p>
+  if (!settings.data) return <Card className="panel"><Skeleton label="Loading discovery" /></Card>
   function filter(k: keyof typeof filters, v: string) {
     setFilters({ ...filters, [k]: v })
     setPage(1)
@@ -601,52 +670,19 @@ export function Discovery() {
       <SearchForm settings={settings.data} running={!!active} onStart={() => setHistory(1)} />
       <OtherSources />
       {!importFromAlert && <ManualImport />}
+      {active && <Card className="panel search-progress">
+        <SectionHeader title="Discovery in progress" description={active.current ?? "Preparing provider queries"}
+          action={<button disabled={cancel.isPending} onClick={() => cancel.mutate({ path: "/searches/" + active.id + "/cancel", body: {} })}>Cancel search</button>} />
+        <progress aria-label="Discovery queries completed" max={plannedQueries(active)} value={completedQueries(active)} />
+        <p>{completedQueries(active)} of {plannedQueries(active)} queries completed</p>
+      </Card>}
       <Card className="panel">
-        <h2>Search history</h2>
-        {active && historyPage > 1 && <button onClick={() => setHistory(1)}>View active search</button>}
-        {runs.error && <Failure error={runs.error} />}
-        {!runs.data?.length && <p>No searches recorded.</p>}
-        {runs.data?.map((r) => (
-          <article key={r.id}>
-            <b>
-              {(r.config.keywords ?? [r.config.keyword || "All keywords"]).join(", ")} ·{" "}
-              {(r.config.locations ?? [r.config.location || "All locations"]).join(", ")}
-            </b>
-            <p>
-              {new Date(r.started).toLocaleString()} · {r.status} · {r.reports.filter(report => report.next_offset == null).length}/
-              {r.config.sources.length *
-                (r.config.keywords?.length ?? 1) *
-                (r.config.locations?.length ?? 1)}{" "}
-              queries{r.current && " · " + r.current}
-            </p>
-            <RunSources run={r} />
-            {["paused", "interrupted"].includes(r.status) &&
-              <button disabled={cancel.isPending} onClick={() => cancel.mutate({ path: "/searches/" + r.id + "/resume", body: {} })}>
-                Resume unfinished queries
-              </button>}
-
-            {r.status === "running" && (
-              <button
-                disabled={cancel.isPending}
-                onClick={() => cancel.mutate({ path: "/searches/" + r.id + "/cancel", body: {} })}
-              >
-                Cancel search
-              </button>
-            )}
-          </article>
-        ))}
-        {cancel.error && <Failure error={cancel.error} />}
-        <div className="profile-actions">
-          <button disabled={historyPage === 1} onClick={() => setHistory(historyPage - 1)}>
-            Newer searches
-          </button>
-          <button disabled={runs.data?.length !== 10} onClick={() => setHistory(historyPage + 1)}>
-            Older searches
-          </button>
-        </div>
-      </Card>
-      <Card className="panel">
-        <h2>Discovered internships</h2>
+        <SectionHeader title="Discovered internships" description={results.data ? `${results.data.total.toLocaleString()} results` : undefined} action={
+          <div className="toolbar segmented" aria-label="Result layout">
+            <button aria-pressed={view === "table"} onClick={() => setView("table")}><List size={16} aria-hidden="true" /> Table</button>
+            <button aria-pressed={view === "cards"} onClick={() => setView("cards")}><Grid2X2 size={16} aria-hidden="true" /> Cards</button>
+          </div>
+        } />
         {shortlist.length > 0 && (
           <button disabled={batch.isPending || cancel.isPending} onClick={() => batch.mutate(shortlist)}>
             {batch.isPending ? "Analyzing shortlist…" : "Analyze shortlisted jobs on this page"}
@@ -689,51 +725,30 @@ export function Discovery() {
             </select>
           </label>
         </div>
-        {results.error ? (
-          <Failure error={results.error} />
-        ) : !results.data ? (
-          <p>Loading results…</p>
-        ) : !results.data.total ? (
-          <p>No internships match these filters.</p>
-        ) : (
-          <div className="job-table">
+        {results.error ? <Failure error={results.error} /> : !results.data ? <Skeleton label="Loading search results" /> :
+          !results.data.total ? <EmptyState icon={Compass} title="No internships match these filters" description="Broaden your filters or search another source." /> :
+          view === "cards" ? <div className="discovery-results-grid">{results.data.items.map(job => <article className="result-card" key={job.id}>
+            <CompanyMark name={job.company} />
+            <h3><Link to={"/jobs/" + job.id}>{job.title}</Link></h3>
+            <p>{[job.company, job.location].filter(Boolean).join(" · ")}</p>
+            <small>{job.published ?? "Date unknown"} · {sourceName(job.source)}</small>
+            <div className="toolbar"><ListingStatus job={job} /><MatchBadge job={job} /></div>
+            <ListingActions job={job} action={cancel} disabled={batch.isPending} />
+          </article>)}</div> : <div className="job-table discovery-table">
             <table>
-              <thead>
-                <tr>
-                  {["Position", "Company", "Location", "Published", "Source", "Status", "Match"].map(
-                    (s) => (
-                      <th key={s}>{s}</th>
-                    ),
-                  )}
-                </tr>
-              </thead>
-              <tbody>
-                {results.data.items.map((j) => (
-                  <tr key={j.id}>
-                    <td>
-                      <Link to={"/jobs/" + j.id}>{j.title}</Link>
-                    </td>
-                    <td>{j.company}</td>
-                    <td>{j.location}</td>
-                    <td>{j.published ?? "Unknown"}{j.freshness === "stale" && <small> · Potentially stale</small>}</td>
-                    <td>{j.source}{j.last_verified && <small> · Seen {new Date(j.last_verified).toLocaleDateString()}</small>}</td>
-                    <td>{j.state}<small> · {j.availability === "unavailable" || j.availability === "incomplete"
-                      ? availabilityLabels[j.availability] : j.relevance === "uncertain" ? "Needs relevance review" : j.relevance}</small></td>
-                    <td>
-                      {j.match_score == null ? (j.analysis_state === "current" ? "Insufficient evidence" : j.analysis_state === "stale" ? "Needs refresh" : "Pending analysis") : j.match_score + "/100"}{" "}
-                      <button
-                        disabled={cancel.isPending || batch.isPending}
-                        onClick={() => cancel.mutate({ path: "/jobs/" + j.id + "/analyze", body: {} })}
-                      >
-                        Analyze
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
+              <thead><tr>{["Opportunity", "Location", "Published", "Source", "Status", "Match", "Actions"].map(label => <th key={label} scope="col">{label}</th>)}</tr></thead>
+              <tbody>{results.data.items.map(job => <tr key={job.id}>
+                <td data-label="Opportunity"><div className="table-opportunity"><CompanyMark name={job.company} /><div>
+                  <Link to={"/jobs/" + job.id}>{job.title}</Link><small>{job.company}</small></div></div></td>
+                <td data-label="Location">{job.location || "Unspecified"}</td>
+                <td data-label="Published">{job.published ?? "Unknown"}{job.freshness === "stale" && <small>Potentially stale</small>}</td>
+                <td data-label="Source">{sourceName(job.source)}{job.last_verified && <small>Seen {new Date(job.last_verified).toLocaleDateString()}</small>}</td>
+                <td data-label="Status"><ListingStatus job={job} /></td>
+                <td data-label="Match"><MatchBadge job={job} /></td>
+                <td data-label="Actions"><ListingActions job={job} action={cancel} disabled={batch.isPending} /></td>
+              </tr>)}</tbody>
             </table>
-          </div>
-        )}
+          </div>}
         <div className="profile-actions">
           <button disabled={page === 1} onClick={() => setPage(page - 1)}>
             Previous
@@ -746,11 +761,56 @@ export function Discovery() {
           </button>
         </div>
       </Card>
+      <Card className="panel">
+        <SectionHeader title="Search history" />
+        {active && historyPage > 1 && <button onClick={() => setHistory(1)}>View active search</button>}
+        {runs.error && <Failure error={runs.error} />}
+        {!runs.data?.length && <p>No searches recorded.</p>}
+        {runs.data?.map((r) => (
+          <details key={r.id} className="run-disclosure" open={r.status === "running" ? true : undefined}>
+            <summary><DisclosureLabel><strong>{r.status}</strong> · {new Date(r.started).toLocaleString()} · {(r.config.locations ?? [r.config.location]).join(", ")}</DisclosureLabel></summary>
+            <div className="run-details"><b>
+              {(r.config.keywords ?? [r.config.keyword || "All keywords"]).join(", ")} ·{" "}
+              {(r.config.locations ?? [r.config.location || "All locations"]).join(", ")}
+            </b>
+            <p>
+              {new Date(r.started).toLocaleString()} · {r.status} · {r.reports.filter(report => report.next_offset == null).length}/
+              {r.config.sources.length *
+                (r.config.keywords?.length ?? 1) *
+                (r.config.locations?.length ?? 1)}{" "}
+              queries{r.current && " · " + r.current}
+            </p>
+            <RunSources run={r} />
+            {["paused", "interrupted"].includes(r.status) &&
+              <button disabled={cancel.isPending} onClick={() => cancel.mutate({ path: "/searches/" + r.id + "/resume", body: {} })}>
+                Resume unfinished queries
+              </button>}
+
+            {r.status === "running" && (
+              <button
+                disabled={cancel.isPending}
+                onClick={() => cancel.mutate({ path: "/searches/" + r.id + "/cancel", body: {} })}
+              >
+                Cancel search
+              </button>
+            )}
+            </div></details>
+        ))}
+        {cancel.error && <Failure error={cancel.error} />}
+        <div className="profile-actions">
+          <button disabled={historyPage === 1} onClick={() => setHistory(historyPage - 1)}>
+            Newer searches
+          </button>
+          <button disabled={runs.data?.length !== 10} onClick={() => setHistory(historyPage + 1)}>
+            Older searches
+          </button>
+        </div>
+      </Card>
     </div>
   )
 }
 
-export function Agent() {
+export function Agent({ settings = false }: { settings?: boolean } = {}) {
   const query = useQuery({
     queryKey: ["discovery", "agent"],
     queryFn: () =>
@@ -761,20 +821,19 @@ export function Agent() {
         job: number | null
         error: string | null
       }>("/agent"),
-    refetchInterval: 5000,
+    refetchInterval: settings ? 15000 : 5000,
     retry: false,
   })
-  if (query.error) return <Failure error={query.error} />
   const a = query.data
   return (
     <Card className="panel profile">
-      <h2>Local inference</h2>
-      {a ? (
+      <SectionHeader title="Local inference" description="Ollama runs on this device" action={a && <Badge dot tone={a.connection === "Connected" ? "success" : "warning"}>{a.connection}</Badge>} />
+      {query.error ? <Failure error={query.error} /> : a ? (
         <>
-          <p>Ollama · {a.connection}</p>
-          <p>Selected model · {a.model}</p>
+          <p>Selected model · <strong>{a.model}</strong></p>
           <p>Activity · {a.job ? "Analyzing opportunity " + a.job : a.busy ? "Processing" : "Idle"}</p>
-          <p>Last inference error · {a.error ?? "None recorded"}</p>
+          {a.error && <p role="alert">{a.error}</p>}
+          {settings && <p>Use AI Agent to review model activity. If Ollama is unavailable, check the local Ollama service and installed model.</p>}
         </>
       ) : (
         <p>Checking Ollama…</p>

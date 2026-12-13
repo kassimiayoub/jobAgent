@@ -583,3 +583,22 @@ def test_paging_budget_reports_partial_results(client, monkeypatch):
     report, = run["reports"]
     assert report["pages"] == 8 and report["filtered"] == 8
     assert report["limit_reason"] == "Provider page budget reached" and "next_offset" not in report
+
+
+def test_overview_metrics_use_local_search_and_source_records(client):
+    from app.agent.models import Control
+    from app.discovery.service import record_batch
+
+    cfg = Config(location="Morocco", days=0, sources=["scalian"])
+    with Session(client.app.state.engine) as db, db.begin():
+        report = Search(started=datetime.now(UTC), status="completed", config=cfg.model_dump(), reports=[])
+        db.add(report)
+        db.flush()
+        record_batch(db, report, "scalian", cfg, {"rows": [ROW]}, [], set())
+        policy = db.get_one(Control, 1)
+        policy.policy = {**policy.policy, "timezone": "UTC"}
+    values = client.get(BASE + "/stats").raise_for_status().json()
+    assert values["today"] == 1
+    assert values["activity"][-1] == {"date": datetime.now(UTC).date().isoformat(), "searches": 1, "added": 1}
+    assert values["sources"] == [{"label": "Scalian · SmartRecruiters", "count": 1}]
+    assert values["review"] == 1 and values["strong"] == 0

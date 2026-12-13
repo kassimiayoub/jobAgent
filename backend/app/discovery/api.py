@@ -1,7 +1,8 @@
 import hashlib
 from urllib.parse import parse_qs, urlsplit
 import re
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -10,7 +11,9 @@ from sqlalchemy import case, func, or_, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.agent.models import Control, Policy
 from app.discovery.models import Job, SavedSearch, Search, SourceLimit
+from app.profile.store import verified_entries
 from app.discovery.rules import (
     Config,
     KEYWORDS,
@@ -280,8 +283,39 @@ def stats(request: Request):
         cutoff = datetime.now(UTC).date() - timedelta(days=age)
         available = (Job.state != "dismissed") & ~Job.unavailable
         recent = Job.published >= cutoff
+        policy = Policy.model_validate(db.get_one(Control, 1).policy)
+        timezone = ZoneInfo(policy.timezone)
+        today = datetime.now(timezone).date()
+        start = today - timedelta(days=6)
+        start_utc = datetime.combine(start, time.min, timezone).astimezone(UTC).replace(tzinfo=None)
+        daily = {start + timedelta(days=offset): {"searches": 0, "added": 0} for offset in range(7)}
+        report = func.json_each(Search.reports).table_valued("value", joins_implicitly=True)
+        runs = select(Search.started, func.coalesce(func.sum(func.json_extract(report.c.value, "$.added")), 0)).outerjoin(
+            report, text("1 = 1")
+        ).where(Search.started >= start_utc).group_by(Search.id)
+        for started, added in db.execute(runs):
+            day = started.replace(tzinfo=UTC).astimezone(timezone).date()
+            if day in daily:
+                daily[day]["searches"] += 1
+                daily[day]["added"] += added
+        source_counts = db.execute(select(Job.source, func.count(Job.id)).group_by(Job.source).order_by(func.count(Job.id).desc(), Job.source))
+        name = next(iter(verified_entries(db, {"name"})), None)
         return {
             "total": db.scalar(select(func.count(Job.id))),
+            "first_name": next(iter(name.value.split()), "") if name else None,
+            "today": daily[today]["added"],
+            "activity": [{"date": day, **counts} for day, counts in daily.items()],
+            "sources": [{"label": SOURCES.get(source, {"manual": "Manual import", "linkedin-manual": "LinkedIn · manual",
+                                                        "indeed-manual": "Indeed · manual"}.get(source, source)),
+                         "count": count} for source, count in source_counts],
+            "strong": db.scalar(select(func.count(Job.id)).where(
+                available, Job.priority > 0, Job.analysis_version == VERSION, Job.match_score >= policy.minimum_score,
+                func.coalesce(func.json_array_length(Job.analysis["required_gaps"]), 0) == 0, *([recent] if age else []),
+            )),
+            "review": db.scalar(select(func.count(Job.id)).where(available, Job.priority >= 0, or_(
+                Job.priority == 0, ~Job.has_description, func.coalesce(Job.analysis_version, "") != VERSION,
+                Job.match_score.is_(None), func.json_array_length(Job.analysis["unresolved_requirements"]) > 0,
+            ))),
             "relevant": db.scalar(
                 select(func.count(Job.id)).where(available, Job.priority > 0, *([recent] if age else []))
             ),
@@ -293,8 +327,8 @@ def stats(request: Request):
                 brief(j)
                 for j in db.scalars(
                     select(Job)
-                    .where(Job.state != "dismissed")
-                    .order_by(Job.id.desc())
+                    .where(available, Job.priority >= 0)
+                    .order_by(recent.desc() if age else Job.published.desc(), (Job.priority > 0).desc(), Job.id.desc())
                     .limit(4)
                 )
             ],

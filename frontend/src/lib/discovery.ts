@@ -40,7 +40,14 @@ export type Listing = {
   skills: string[]
   description?: string
 }
-export type Stats = { total: number; relevant: number; irrelevant: number; unanalyzed: number; stale: number; searches: number; recent: Listing[] }
+export type Stats = {
+  first_name?: string | null
+  today?: number
+  strong?: number
+  review?: number
+  activity?: { date: string; searches: number; added: number }[]
+  sources?: { label: string; count: number }[]
+  total: number; relevant: number; irrelevant: number; unanalyzed: number; stale: number; searches: number; recent: Listing[] }
 export type Run = {
   id: number
   started: string
