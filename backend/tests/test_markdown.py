@@ -146,3 +146,65 @@ def test_skill_context_and_unknown_label():
     assert {(r["section"], r["value"]) for r in rows} == {
         ("programming","Python"),("programming","Go"),("framework","React"),
         ("name","Test"),("unassigned","Other note: Extra information")}
+
+
+def test_professional_markdown_ignores_template_and_preserves_structured_facts():
+    raw = """---
+template: profile
+---
+# Dossier professionnel
+This template is for candidate review.
+<!-- Private editing history. -->
+## Privacy notes
+This text is an editing note.
+### Nested instructions
+Keep these notes private.
+## Coordonnées
+- **Nom complet :** Camille Exemple
+- **Téléphone :** +33 (0)6 12 34 56 78
+- Email: [Contact](mailto:camille@example.test)
+## Compétences techniques
+- Langages: `JavaScript`, C ++
+- Outils: Git, Docker
+- Frameworks: React,
+## Projets
+### Exemple
+- Description: Traitement de documents.
+#### Fonctionnalités
+- Résumés assistés
+#### Responsabilités
+- Intégration du formulaire
+## Profil
+Première phrase complète.
+
+Deuxième paragraphe.
+"""
+    rows = parse_markdown(raw.encode(), "professional.md")
+    assert [(row["section"], row["value"]) for row in rows] == [
+        ("name", "Camille Exemple"), ("phone", "+33612345678"), ("email", "camille@example.test"),
+        ("programming", "JavaScript"), ("programming", "C++"),
+        ("skill", "Git"), ("skill", "Docker"), ("project", "Exemple"),
+        ("summary", "Première phrase complète.\n\nDeuxième paragraphe."),
+    ]
+    assert rows[-2]["fields"] == {
+        "details": "Traitement de documents.", "features": "- Résumés assistés",
+        "responsibilities": "- Intégration du formulaire",
+    }
+
+
+def test_bilingual_and_cross_category_duplicates_are_not_staged(client):
+    save(client, "programming", "JavaScript").raise_for_status()
+    save(client, "language", "French", fields={"level": "fluent"}).raise_for_status()
+    save(client, "experience", "Software development intern", fields={"employer": "Example"}).raise_for_status()
+    before = snapshot(client)
+    result = upload(client, """## Compétences
+- JS
+## Langues
+- Français
+  - Niveau: Courant
+## Expérience professionnelle
+### Stagiaire en développement logiciel
+- Employeur: Example
+""".encode()).raise_for_status().json()
+    assert result == {"proposals": 0, "duplicates": 3}
+    assert snapshot(client)["entries"] == before["entries"]

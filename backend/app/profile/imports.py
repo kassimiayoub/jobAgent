@@ -9,20 +9,20 @@ from pathlib import Path
 import httpx
 from fastapi import HTTPException
 
+from app.profile.markdown import SECTIONS
+from app.profile.normalization import (EMAIL, PHONE, URL, TECH_SECTIONS, contact_value, folded,
+                                       invalid_fragment, pdf_text, phone_digits, skill_values)
 from app.profile.schema import GithubInput
 
 PDF_LIMIT = 5 * 1024 * 1024
-EMAIL = re.compile(r"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}")
 HEADINGS = {
-    "education":"education", "formation":"education", "experience":"experience",
-    "expérience professionnelle":"experience", "work experience":"experience",
-    "professional experience":"experience", "skills":"skill", "technical skills":"skill",
-    "compétences":"skill", "frameworks":"framework", "programming languages":"programming",
-    "projects":"project", "projets":"project", "certifications":"certification",
-    "languages":"language", "langues":"language", "summary":"summary", "profil":"summary",
+    **SECTIONS, "technical competencies": "skill", "professional background": "experience",
+    "professional profile": "summary", "selected projects": "project", "academic background": "education",
 }
-LABELS = {"name":"name", "nom":"name", "full name":"name", "phone":"phone", "téléphone":"phone",
-          "email":"email", "location":"location", "availability":"availability", "duration":"duration"}
+LABELS = {key: section for key, section in HEADINGS.items()
+          if section in {"name", "email", "phone", "website", "location", "availability", "duration"}}
+LABELS.update({"phone": "phone", "email": "email", "e-mail": "email", "location": "location",
+               "linkedin": "website", "github": "website", "mobile": "phone", "duration": "duration"})
 
 
 def candidate(section: str, value: str, source: str, **fields: str) -> dict:
@@ -49,36 +49,97 @@ def pdf_candidates(data: bytes, label: str, *, reference=False) -> list[dict]:
         if result.returncode or not output.exists():
             raise HTTPException(422, "The PDF is encrypted, damaged or exceeds extraction limits")
         lines = output.read_text(encoding="utf8", errors="replace").splitlines()
-    if reference:
-        lines = [part for line in lines for part in re.split(r"\s{3,}", line.strip())]
-    rows = []
-    section = "unassigned"
-    for line in lines:
-        line = line.strip()
-        if not line:
-            continue
-        heading = HEADINGS.get(line.casefold().rstrip(":"))
-        if reference and not heading:
-            heading = {"technical competencies": "skill", "compétences techniques": "skill",
-                       "professional background": "experience", "professional profile": "summary",
-                       "spoken languages": "language", "langues parlées": "language",
-                       "selected projects": "project", "academic background": "education",
-                       "projets académiques": "project"}.get(line.casefold().rstrip(":"))
-        if heading:
-            section = heading
-            continue
-        key, separator, rest = line.partition(":")
-        field = LABELS.get(key.casefold())
-        if field and separator and rest.strip():
-            rows.append(candidate(field, rest, label))
-        elif EMAIL.fullmatch(line):
-            rows.append(candidate("email", line, label))
-        else:
-            rows.append(candidate(section, line, label))
-        if len(rows) > (400 if reference else 200) or len(line) > 6000:
-            raise HTTPException(422, "CV exceeds the extraction or per-line character limit")
+    rows = parse_pdf_lines(lines)
+    if len(rows) > (400 if reference else 200):
+        raise HTTPException(422, "CV exceeds the extraction limit")
     if not rows:
-        raise HTTPException(422, "No selectable text found. Upload a text-based PDF")
+        raise HTTPException(422, "No selectable profile text found. Upload a text-based PDF")
+    return [candidate(section, value, label, **fields) for section, value, fields in rows]
+
+
+def parse_pdf_lines(lines: list[str]) -> list[tuple[str, str, dict]]:
+    rows = []
+    sections = {0: "unassigned"}
+    summary = []
+    summary_lane = None
+    cutoff = None
+
+    def flush_summary():
+        if summary:
+            rows.append(("summary", " ".join(summary), {}))
+            summary.clear()
+
+    for number, line in enumerate(lines):
+        if len(line) > 6000:
+            raise HTTPException(422, "CV exceeds the per-line character limit")
+        # Poppler aligns columns with runs of spaces. Remember each column's heading.
+        columns = list(re.finditer(r"\S(?:.*?\S)?(?= {4,}|$)", line.rstrip()))
+        if len(columns) > 1 and cutoff is None:
+            cutoff = columns[1].start() - 3
+        if not columns:
+            flush_summary()
+        for column in columns:
+            lane = int(cutoff is not None and column.start() >= cutoff)
+            section = sections.get(lane, "unassigned")
+            text = pdf_text(column[0]).strip("•▪◦│ ")
+            if invalid_fragment(text, section):
+                continue
+            heading = HEADINGS.get(folded(text.rstrip(":")))
+            if heading:
+                flush_summary()
+                sections[lane] = heading
+                continue
+            key, sep, value = text.partition(":")
+            mapped = LABELS.get(folded(key)) if sep else None
+            if mapped and value.strip():
+                rows.append((mapped, contact_value(mapped, value.strip()), {}))
+                continue
+            contacts = []
+            residual = text
+            for name, pattern in (("email", EMAIL), ("website", URL), ("phone", PHONE)):
+                if name == "phone" and number > 12 and section not in {"identity", "phone"}:
+                    continue
+                def capture(match):
+                    raw = match[0]
+                    if name == "phone" and not 8 <= len(phone_digits(raw)) <= 15:
+                        return raw
+                    contacts.append((name, contact_value(name, raw), {}))
+                    return " "
+
+                residual = pattern.sub(capture, residual)
+            rows.extend(contacts)
+            text = residual.strip(" |·•,;–-")
+            if not text:
+                continue
+            if section == "summary":
+                if summary_lane != lane:
+                    flush_summary()
+                summary_lane = lane
+                summary.append(text)
+            elif section in TECH_SECTIONS:
+                group = HEADINGS.get(folded(key)) if sep else None
+                if sep and group in TECH_SECTIONS:
+                    section, text = group, value.strip()
+                if not invalid_fragment(text, section):
+                    rows.extend((section, member, {}) for member in skill_values(text))
+            elif section == "language":
+                for member in re.split(r"[,;|•]", text):
+                    name, _, level = member.strip().partition(":")
+                    if not level and (qualified := re.fullmatch(r"(.+?)\s*\(([^()]+)\)", name)):
+                        name, level = qualified.groups()
+                    if name.strip():
+                        rows.append(("language", name.strip(), {"level": level.strip()} if level.strip() else {}))
+            elif section in {"project", "education", "experience"}:
+                title, divider, description = re.split(r"(\s[–—]\s|:\s)", text, maxsplit=1) if re.search(
+                    r"\s[–—]\s|:\s", text) else (text, "", "")
+                if section == "project" and divider and len(title.split()) <= 6:
+                    rows.append((section, title, {"details": description}))
+                else:
+                    prose = len(text.split()) > 13 or text.endswith((".", "…"))
+                    rows.append(("unassigned" if prose else section, text, {}))
+            else:
+                rows.append((section if section != "identity" else "unassigned", text, {}))
+    flush_summary()
     return rows
 
 

@@ -196,3 +196,70 @@ def test_reference_cv_comparison_is_read_only(client, directory):
     assert [line["state"] for line in result["lines"]] == ["conflict", "corroborated", "additional"]
     assert snapshot(client) == before
     assert client.post("/api/profile/reference-cvs/fr/compare", content=b"").status_code == 404
+
+
+def test_pdf_normalizes_header_and_compares_bilingual_evidence(client, directory):
+    save(client, "name", "Camille Exemple").raise_for_status()
+    save(client, "phone", "0033612345678").raise_for_status()
+    save(client, "website", "https://github.com/example").raise_for_status()
+    save(client, "programming", "C++").raise_for_status()
+    save(client, "language", "French", fields={"level":"fluent"}).raise_for_status()
+    save(client, "project", "Synthetic Docs", fields={"features":"Document translation"}).raise_for_status()
+    references = directory / "reference-cvs"
+    references.mkdir(mode=0o700)
+    cv = references / "cv_french.pdf"
+    cv.write_bytes(synthetic_pdf([
+        "C A M I L L E   E X E M P L E", "Tel: +33 6 12 34 56 78", "github . com / Example",
+        "Competences techniques", "C + +, Git", "C++", "Langues", "Francais: Courant",
+        "Projets", "Synthetic Docs", "Profil", "Some text about the role.", "2",
+    ]))
+    cv.chmod(0o600)
+    before = snapshot(client)
+    result = client.post("/api/profile/reference-cvs/fr/compare").raise_for_status().json()
+    assert [(line["text"], line["state"]) for line in result["lines"]] == [
+        ("CAMILLE EXEMPLE", "corroborated"), ("+33612345678", "corroborated"),
+        ("https://github.com/Example", "corroborated"), ("C++", "corroborated"), ("Git", "additional"),
+        ("C++", "duplicate"), ("Francais", "corroborated"), ("Synthetic Docs", "overlap"),
+        ("Some text about the role.", "additional"),
+    ]
+    assert snapshot(client) == before
+
+
+def test_bulk_rejection_only_affects_exact_pending_ids(client):
+    save(client, "name", "Verified Example").raise_for_status()
+    client.post("/api/profile/imports/markdown", content=b"## Skills\n- Git\n- Docker",
+                headers={"Content-Type":"text/markdown"}).raise_for_status()
+    before = snapshot(client)
+    first, second = before["proposals"]
+    data = {"revision": before["revision"], "ids": [first["id"]]}
+    url = "/api/profile/proposals/reject"
+    preview = client.post(url + "/preview", json=data).raise_for_status().json()
+    assert preview["items"] == [first]
+    assert client.post(url, json=data).status_code == 422
+    data["preview_token"] = preview["preview_token"]
+    assert snapshot(client) == before
+    invalid = [first["id"], before["entries"][0]["id"]]
+    for invalid_ids in (invalid, [first["id"], first["id"]]):
+        assert client.post(url + "/preview", json={"revision": data["revision"], "ids": invalid_ids}).status_code == 409
+        assert client.post(url, json={**data, "ids": invalid_ids}).status_code == 409
+    assert snapshot(client) == before
+    stale = {**data, "revision": data["revision"] - 1}
+    assert client.post(url + "/preview", json={"revision": stale["revision"], "ids": stale["ids"]}).status_code == 409
+    assert client.post(url, json=stale).status_code == 409
+    client.post(url, json=data).raise_for_status()
+    after = snapshot(client)
+    assert after["proposals"] == [second] and after["entries"] == before["entries"]
+
+
+def test_local_project_suggestion_is_repeatable_and_needs_review(client):
+    path = "/api/profile/imports/local-jobagent"
+    assert client.post(path).raise_for_status().json() == {"proposals": 1, "duplicates": 0}
+    assert client.post(path).raise_for_status().json() == {"proposals": 0, "duplicates": 1}
+    state = snapshot(client)
+    assert not state["entries"]
+    suggestion, = state["proposals"]
+    assert suggestion["section"] == "project" and suggestion["value"] == "JobAgent"
+    assert "responsibilities" not in suggestion["fields"] and "FastAPI" in suggestion["fields"]["technologies"]
+    assert client.post("/api/profile/proposals/approve", json={
+        "revision": state["revision"], "ids": [suggestion["id"]],
+    }).status_code == 409

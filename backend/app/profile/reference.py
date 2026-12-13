@@ -9,7 +9,8 @@ from pydantic import BaseModel
 
 from app.discovery.rules import fold, word
 from app.profile.imports import PDF_LIMIT, pdf_candidates
-from app.profile.review import identities, normalized
+from app.profile.normalization import TECH_SECTIONS, invalid_fragment, key_for
+from app.profile.review import fingerprint, relationship
 from app.profile.schema import Record
 
 REFERENCE_FILES = {"fr": ("cv_french.pdf",), "en": ("cv-english.pdf", "cv_english.pdf")}
@@ -18,7 +19,7 @@ REFERENCE_FILES = {"fr": ("cv_french.pdf",), "en": ("cv-english.pdf", "cv_englis
 class ReferenceLine(BaseModel):
     section: str
     text: str
-    state: Literal["corroborated", "overlap", "conflict", "additional", "unclassified"]
+    state: Literal["corroborated", "overlap", "conflict", "additional", "unclassified", "duplicate", "invalid"]
     fact_ids: list[int]
 
 
@@ -60,30 +61,35 @@ def read_reference(workspace: Path, language: str) -> tuple[str, bytes]:
 def compare(workspace: Path, language: Literal["fr", "en"], verified: list[Record]) -> Comparison:
     filename, content = read_reference(workspace, language)
     result = []
-    exact_fields = {"name", "email", "phone", "availability", "duration"}
+    seen = set()
     indexed = [(record, fold(record.value)) for record in verified]
     for line in pdf_candidates(content, filename, reference=True):
-        section, value = line["section"], line["value"]
-        identity = set(identities(section, value, line["fields"]))
-        comparable = [record for record in verified if identity.intersection(
-            identities(record.section, record.value, record.fields)
-        )]
-        hits = [record.id for record in verified if normalized(value) == normalized(record.value)
-                and (record.section == section or section == "unassigned")]
-        overlaps = [record.id for record, term in indexed
-                    if record.section in {"skill", "programming", "framework", "project", "experience",
-                                          "education", "name", "email", "location", "language"}
-                    and len(term) >= 3 and word(term, fold(value))]
-        if hits:
-            state = "corroborated"
-        elif overlaps:
-            state = "overlap"
-        elif comparable and section in exact_fields:
-            state = "conflict"
-        elif section == "unassigned":
-            state = "unclassified"
+        section, value, fields = line["section"], line["value"], line["fields"]
+        matched = {"equivalent": [], "conflict": [], "partial": []}
+        for record, term in indexed:
+            kind = relationship(section, value, fields, record)
+            if section == "unassigned" and record.section in {"name", "location", "website", *TECH_SECTIONS}:
+                if key_for(record.section, value) == key_for(record.section, record.value):
+                    kind = "equivalent" if not record.fields else "partial"
+            if not kind and section not in {"email", "phone", "website"} and record.section in {
+                *TECH_SECTIONS, "name", "project", "experience", "education", "location", "language",
+            } and len(term) >= 3 and word(term, fold(value)):
+                kind = "partial"
+            if kind:
+                matched[kind].append(record.id)
+        signature = fingerprint(section, value, fields)
+        if invalid_fragment(value, section):
+            state, ids = "invalid", []
+        elif signature in seen:
+            state, ids = "duplicate", matched["equivalent"] or matched["partial"]
+        elif matched["equivalent"]:
+            state, ids = "corroborated", matched["equivalent"]
+        elif matched["conflict"]:
+            state, ids = "conflict", matched["conflict"]
+        elif matched["partial"]:
+            state, ids = "overlap", matched["partial"]
         else:
-            state = "additional"
-        result.append(ReferenceLine(section=section, text=value, state=state,
-                                    fact_ids=hits or overlaps or ([record.id for record in comparable] if state == "conflict" else [])))
+            state, ids = ("unclassified" if section == "unassigned" else "additional"), []
+        seen.add(signature)
+        result.append(ReferenceLine(section=section, text=value, state=state, fact_ids=ids))
     return Comparison(language=language, file=filename, lines=result)

@@ -4,8 +4,9 @@ import re
 
 from app.discovery.rules import destination_list, fold, location_matches, word
 from app.matching.competencies import PROGRAMMING, domains, role_evidence
+from app.profile.normalization import TECH_NAMES, key_for
 
-VERSION = "matching-v6"
+VERSION = "matching-v7"
 TECH = ("Python Django FastAPI Flask Java JavaScript TypeScript React Vue Angular SQL PostgreSQL MySQL "
         "Docker Kubernetes Linux Git GitLab Jenkins Terraform AWS Azure Go Rust PHP Laravel Spring Kotlin "
         "C++ C# C R HTML CSS ServiceNow Node.js Ruby PowerShell Bash .NET Jira CMake GoogleTest GMock UART MCP LLM").split() + ["Power Automate", "Embedded Linux", "Gemini API"]
@@ -29,7 +30,7 @@ BACKGROUND = re.compile(
 )
 TOPICS = {
     "Web development": r"\b(web|full.stack|backend|frontend|html|css|javascript|react|angular|next\.js|api(?:s)?)\b",
-    "AI": r"\b(ia|ai|genai|intelligence artificielle|artificial intelligence|machine learning|llm|ollama)\b",
+    "AI": r"\b(ia|ai|genai|intelligence artificielle|artificial intelligence|machine learning|llm|ollama|gemini)\b",
     "Systems": r"\b(linux|systems? programming|programmation systeme|embedded|embarque|networking|reseaux?)\b",
     "DevOps": r"\b(devops|cloud|docker|kubernetes|terraform|deployment|deploiement)\b",
     "Databases": r"\b(database|bases? de donnees|sql|postgresql|mysql)\b",
@@ -90,16 +91,24 @@ def technology(term, raw, text):
         )
     if term == "vue":
         return word("vue.js", text) or bool(re.search(r"\bVue(?!\s+(?:sur|de|d[’']))\b", raw))
-    return word(term, text)
+    aliases = TECH_ALIASES.get(term, ())
+    return word(term, text) or any(word(alias, text) for alias in aliases)
+
+
+TECH_ALIASES = {}
+for alias, name in TECH_NAMES.items():
+    if alias != name.casefold() and len(alias) > 2:
+        TECH_ALIASES.setdefault(name.casefold(), []).append(alias)
 
 
 def skill_key(name):
-    key = fold(name)
-    return {"vue.js": "vue", "golang": "go", "langage c": "c"}.get(key, key)
+    return key_for("skill", name)
 
 
 def technologies(description, skills=()):
-    catalog = {skill_key(name): name for name in [*TECH, *skills]}
+    catalog = {skill_key(name): name for name in TECH}
+    for name in skills:
+        catalog.setdefault(skill_key(name), name)
     found = {}
     for section, raw, text in excerpts(description):
         if section == "background" or BACKGROUND.search(text):
@@ -207,7 +216,10 @@ def rank_evidence(records, terms, role_topics):
 
 
 def evaluate(job, records):
-    skills = {skill_key(r.value): r.value for r in records if r.section in {"programming", "framework", "skill"}}
+    skills = {}
+    for record in records:
+        if record.section in {"programming", "framework", "skill"}:
+            skills.setdefault(skill_key(record.value), TECH_NAMES.get(fold(record.value), record.value))
     terms = technologies(job.description, skills.values())
     matches, gaps, important, evidence, concerns, unknown = [], [], [], [], [], []
     supporting = {}
@@ -378,7 +390,8 @@ def evaluate(job, records):
                  "On-site mentioned" if re.search(r"\b(on.site|presentiel)\b", fold(job.description)) else "Unspecified")
     talking_points = []
     if projects or experience:
-        talking_points.append("Describe your verified contribution in " + (projects or experience)[0])
+        example = (projects or experience)[0]
+        talking_points.append(f"Discuss the evidence from {example} and identify your specific contribution.")
     if matches:
         talking_points.append("Explain how you applied " + ", ".join(matches[:3]) + " to work relevant to this posting")
     if duties:
@@ -395,6 +408,8 @@ def evaluate(job, records):
     for row in scope:
         if row.get("section") == "experience" and row["candidate"] not in experience:
             experience.append(row["candidate"])
+        if row.get("section") == "project" and row["candidate"] not in projects:
+            projects.append(row["candidate"])
 
     overall = None
     if relevance > 0 and (role_points or technical_points):

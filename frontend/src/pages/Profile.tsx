@@ -4,12 +4,18 @@ import { CheckCheck, FileText, Github, LockKeyhole, Plus } from "lucide-react"
 import { Card } from "@/components/ui/card"
 import { Badge, Skeleton } from "@/components/ui/workspace"
 import { MarkdownImport } from "@/components/MarkdownImport"
+import { ProfileReviewQueue } from "@/components/ProfileReviewQueue"
 import { ProfileEditor, type Editing } from "@/components/ProfileEditor"
 import { downloadProfileFile, loadProfile, profileRequest, ProfileError, type ProfileItem } from "@/lib/profile"
 
+const referenceLabels = {
+  corroborated: "Equivalent verified evidence", overlap: "Partial evidence", conflict: "Possible conflict",
+  additional: "Possible new fact", duplicate: "Repeated in this CV", unclassified: "Unclassified",
+  invalid: "Invalid fragment",
+}
 type ReferenceComparison = {
   file: string
-  lines: { section: string; text: string; state: "corroborated" | "overlap" | "conflict" | "additional" | "unclassified"; fact_ids: number[] }[]
+  lines: { section: string; text: string; state: keyof typeof referenceLabels; fact_ids: number[] }[]
 }
 
 export function Profile() {
@@ -24,7 +30,6 @@ export function Profile() {
   const [target,setTarget] = useState("")
   const [key,setKey] = useState("")
   const [reference,setReference] = useState<ReferenceComparison>()
-  const [page,setPage] = useState(0)
   async function perform(action:()=>Promise<void|string>, message:string) {
     setBusy(true); setError(""); setNotice("")
     try {
@@ -60,12 +65,21 @@ export function Profile() {
   function remove(path:string, message:string) {
     void perform(async()=>{await profileRequest(path+"?revision="+revision,{method:"DELETE"})},message)
   }
-  const ready = data.proposals.filter(item=>item.status==="ready")
-  const statusLabels = {ready:"Ready to approve", conflict:"Conflicting information", duplicate:"Duplicate", needs_review:"Needs individual review"}
-  const reviewPage = Math.min(page, Math.max(0,Math.ceil(data.proposals.length/8)-1))
-  return <div className="profile"><Card className="panel completeness"><header><div><h2>Profile completeness</h2><div className="toolbar"><Badge tone="success">{data.entries.length} verified entries</Badge><Badge tone={data.proposals.length ? "warning" : "neutral"}>{data.proposals.length} pending review</Badge></div></div><strong>{data.completeness}%</strong></header>
-    <progress max={100} value={data.completeness} aria-label="Profile completeness"/>
-    <p>{data.missing.length ? "Still needed · "+data.missing.join(", ") : "Core professional information is complete."}</p></Card>
+  const evidence = [
+    ["Education", ["education"]], ["Experience", ["experience"]], ["Projects", ["project"]],
+    ["Personal project responsibilities", ["project"]], ["Technical skills", ["skill", "framework", "programming"]],
+  ] as const
+  return <div className="profile"><Card className="panel completeness"><header><div><h2>Core profile completeness</h2><div className="toolbar"><Badge tone="success">{data.entries.length} verified entries</Badge><Badge tone={data.proposals.length ? "warning" : "neutral"}>{data.proposals.length} pending review</Badge></div></div><strong>{data.completeness}%</strong></header>
+    <progress max={100} value={data.completeness} aria-label="Core profile completeness"/>
+    <p>{data.missing.length ? "Still needed · "+data.missing.join(", ") : "Core profile information is complete."}</p>
+    <h3 className="profile-evidence-heading">Professional evidence coverage</h3>
+    <div className="toolbar">{evidence.map(([label, keys]) => {
+      const values = data.entries.filter(item => keys.some(key => key === item.section) &&
+        (label !== "Personal project responsibilities" || item.fields.responsibilities?.trim()))
+      const count = label === "Technical skills"
+        ? new Set(values.map(item => item.value.trim().toLowerCase())).size : values.length
+      return <Badge key={label} tone={count ? "neutral" : "warning"}>{label} · {count}</Badge>
+    })}</div></Card>
     <div className="profile-tabs">{["Verified profile","Import & review"].map(t=><button key={t} aria-pressed={t===tab} onClick={()=>{setTab(t);setError("");setNotice("")}}>{t}{t.startsWith("Import") && !!data.proposals.length && " ("+data.proposals.length+")"}</button>)}
       <button disabled={busy} onClick={()=>void perform(async()=>{await profileRequest("/lock",{method:"POST",body:""});client.clear();window.location.reload()},"")}>Lock profile</button></div>
     {!editor && error && <p role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}
@@ -75,13 +89,28 @@ export function Profile() {
       <div className="group-picker">{groups.map(g=><button key={g} aria-pressed={g===group} onClick={()=>setGroup(g)}>{g}</button>)}</div>
       {sections.filter(s=>s.group===group).map(s=>{
         const records=data.entries.filter(i=>i.section===s.key)
+        const compact = s.group === "Skills & languages"
+        const structured = s.group === "Projects" || s.group === "Background"
+        const controls = (i: ProfileItem) => <div className="profile-actions"><button disabled={busy} onClick={()=>open(i,"edit")}>Edit</button>
+          <button disabled={busy} onClick={()=>{if(window.confirm("Delete this verified entry?")) remove("/entries/"+i.id,"Entry deleted")}}>Delete</button></div>
         return <section className="profile-section" key={s.key}><header><h3>{s.label}</h3>{(s.multiple || !records.length) && <button disabled={busy} aria-label={"Add "+s.label} onClick={()=>{setError("");setEditor({mode:"add",initial:{section:s.key,value:"",fields:{}},revision})}}><Plus size={14}/> Add</button>}</header>
-          {records.length===0 && <p>No verified entry</p>}{records.map(i=><article key={i.id}><b>{i.value}</b>
-            {Object.entries(i.fields).map(([k,v])=><details key={k} open={k!=="readme"}><summary>{s.fields[k]}</summary><p>{v}</p></details>)}
-            {data.language_review?.includes(i.id) && <p>Review whether this belongs under Spoken language or Programming language.</p>}
-            <small>Source · {i.source}</small><div className="profile-actions"><button disabled={busy} onClick={()=>open(i,"edit")}>Edit</button>
-            <button disabled={busy} onClick={()=>{if(window.confirm("Delete this verified entry?")) remove("/entries/"+i.id,"Entry deleted")}}>Delete</button></div></article>)}</section>
+          {!records.length && <p>No verified entry.</p>}
+          <div className={compact ? "profile-skill-list" : structured ? "profile-record-grid" : undefined}>
+          {records.map(i => compact ? <details className="profile-skill" key={i.id}>
+            <summary>{i.value}</summary>
+            <div>{Object.entries(i.fields).map(([k,v])=><p key={k}>{s.fields[k]} · {v}</p>)}
+              {data.language_review?.includes(i.id) && <p>Check whether this belongs under Spoken language or Programming language.</p>}
+              <small>Source · {i.source}</small>{controls(i)}</div>
+          </details> : <article className={structured ? "profile-record" : undefined} key={i.id}>
+            <h4>{i.value}</h4>
+            {(i.fields.institution || i.fields.employer || i.fields.dates) && <small>{[i.fields.institution, i.fields.employer, i.fields.dates].filter(Boolean).join(" · ")}</small>}
+            {Object.entries(i.fields).filter(([k])=>!["institution","employer","dates"].includes(k)).map(([k,v])=>
+              <details key={k} open={["details","description","responsibilities","technologies"].includes(k)}>
+                <summary>{k==="features" ? "Project features" : s.fields[k]}</summary><p>{v}</p></details>)}
+            <small>Source · {i.source}</small>{controls(i)}
+          </article>)}</div></section>
       })}</Card> : <>
+      <ProfileReviewQueue data={data} sections={sections} busy={busy} perform={perform} edit={item=>open(item,"review")}/>
       <Card className="panel"><h2>Reference CVs</h2>
         <p>Compare the French and English PDFs in the private reference-cvs folder with verified entries.</p>
         <div className="profile-actions">{(["fr", "en"] as const).map(language => <button key={language} disabled={busy}
@@ -91,20 +120,25 @@ export function Profile() {
             setReference(await response.json())
           }, "Reference CV compared")}>{language === "fr" ? "Compare French CV" : "Compare English CV"}</button>)}</div>
         {reference && <section><h3>{reference.file}</h3>
-          <p>{reference.lines.filter(line => line.state === "corroborated").length} exact matches to verified entries</p>
-          {reference.lines.filter(line => line.state !== "corroborated").map((line, index) =>
-            <article key={index}><small>{line.state === "conflict" ? "Possible conflict" : line.state === "additional" ? "Possible additional information" : line.state === "overlap" ? "Mentions verified evidence · review the surrounding text" : "Needs classification"} · {line.section}</small>
-              <p>{line.text}</p>
-              {line.fact_ids.map(id => { const fact = data.entries.find(item => item.id === id); return fact &&
-                <p key={id}>Verified · {fact.value}</p> })}
-            </article>)}</section>}
+          {(Object.keys(referenceLabels) as (keyof typeof referenceLabels)[]).map(state => {
+            const lines = reference.lines.filter(line => line.state === state)
+            return lines.length > 0 && <details className="profile-comparison" key={state} open={state==="conflict"}>
+              <summary>{referenceLabels[state]} ({lines.length})</summary>
+              {lines.map((line,index)=><article key={index}><small>{sections.find(section => section.key === line.section)?.label ?? "Unclassified"}</small>
+                <p>{line.text}</p>
+                {line.fact_ids.map(id => {const fact = data.entries.find(item => item.id===id);return fact && <p key={id}>Verified · {fact.value}</p>})}
+              </article>)}
+            </details>
+          })}</section>}
       </Card>
-      <div className="columns"><Card className="panel"><FileText/><h2>Import a CV</h2><p>Text-based PDF, up to 5 MiB. Review each extracted line before saving.</p>
+      <div className="columns"><Card className="panel"><FileText/><h2>Import a CV</h2><p>Text-based PDF, up to 5 MiB. Review extracted candidate information before saving.</p>
         <label>Choose PDF<input type="file" accept=".pdf,application/pdf" disabled={busy} onChange={e=>{
           const file=e.target.files?.[0];e.target.value=""
           if(file) void perform(async()=>{
             if(file.size>5*1024*1024) throw new Error("Maximum PDF size is 5 MiB")
-            await profileRequest("/imports/pdf",{method:"POST",headers:{"Content-Type":"application/pdf","X-CV-Name":encodeURIComponent(file.name)},body:file})
+            const response = await profileRequest("/imports/pdf",{method:"POST",headers:{"Content-Type":"application/pdf","X-CV-Name":encodeURIComponent(file.name)},body:file})
+            const counts = await response.json()
+            return `${counts.proposals} staged for review · ${counts.duplicates} duplicates skipped`
           },"CV ready for review")
         }}/></label></Card>
       <Card className="panel"><Github/><h2>Import from GitHub</h2><p>A username imports public profile details and up to three recently updated repositories. Use owner/repository for one project.</p>
@@ -112,15 +146,15 @@ export function Profile() {
           await profileRequest("/imports/github",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({target})})
           setTarget("")
         },"GitHub import ready for review")}}><label>GitHub username or repository<input required maxLength={180} value={target} onChange={e=>setTarget(e.target.value)}/></label><button disabled={busy}>Import for review</button></form>
-      </Card><MarkdownImport busy={busy} perform={perform}/></div><Card className="panel"><header><h2>Review queue</h2><span>{data.proposals.length} pending</span></header><p>Repository languages and technologies describe the codebase. Verify personal contributions separately.</p>
-      {ready.length>0 && <button disabled={busy} onClick={()=>{
-        if (!window.confirm(`Approve all ${ready.length} ready proposals across the review queue? Each will become a new verified entry.`)) return
-        void perform(async()=>{await profileRequest("/proposals/approve",{method:"POST",headers:{"Content-Type":"application/json"},
-          body:JSON.stringify({revision,ids:ready.map(item=>item.id)})})},"Ready proposals approved")
-      }}>Approve all ready proposals ({ready.length})</button>}
-      {!data.proposals.length && <p>No information awaiting review.</p>}{data.proposals.slice(reviewPage*8,reviewPage*8+8).map(i=><article key={i.id}><small>{sections.find(s=>s.key===i.section)?.label ?? "Choose a profile field"} · {i.source}</small>
-        <p>{i.value}</p>{i.status && <small>{statusLabels[i.status]}</small>}<div className="profile-actions"><button disabled={busy} onClick={()=>open(i,"review")}>Review</button><button disabled={busy} onClick={()=>remove("/proposals/"+i.id,"Proposal rejected")}>Reject</button></div></article>)}
-      {data.proposals.length>8 && <div className="profile-actions"><button disabled={!reviewPage} onClick={()=>setPage(reviewPage-1)}>Previous</button><button disabled={(reviewPage+1)*8>=data.proposals.length} onClick={()=>setPage(reviewPage+1)}>Next</button></div>}</Card>
+      </Card><MarkdownImport busy={busy} perform={perform}/></div>
+      <Card className="panel"><h2>Local project suggestion</h2>
+        <p>Stage JobAgent’s project scope and technologies. Record your own responsibilities during review.</p>
+        <button disabled={busy} onClick={()=>void perform(async()=>{
+          const response = await profileRequest("/imports/local-jobagent",{method:"POST",body:""})
+          const counts = await response.json()
+          return counts.proposals ? "JobAgent project staged for review" : "This JobAgent suggestion is already present"
+        },"")}>Suggest JobAgent for review</button>
+      </Card>
       <Card className="panel"><h2>Source PDFs</h2>{!data.pdfs.length && <p>No saved PDFs.</p>}{data.pdfs.map(doc=><article key={doc.id}><b>{doc.label}</b><div className="profile-actions"><button disabled={busy} onClick={()=>void perform(async()=>{
         const url=URL.createObjectURL(await (await profileRequest("/pdfs/"+doc.id)).blob())
         const a=document.createElement("a");a.href=url;a.download=doc.label;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)

@@ -80,13 +80,22 @@ class Proposal(Input):
     source: str
 
 
-    status: Literal["ready", "duplicate", "conflict", "needs_review"] = "needs_review"
+    status: Literal["ready", "equivalent", "partial", "duplicate", "conflict", "invalid", "needs_review"] = "needs_review"
     matches: list[int] = Field(default_factory=list)
 
 
 class Approve(Input):
     revision: int = Field(ge=0)
     ids: list[Annotated[int, Field(gt=0)]] = Field(min_length=1, max_length=500)
+
+
+class Reject(Approve):
+    preview_token: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
+class RejectionPreview(Input):
+    items: list[Proposal]
+    preview_token: str
 
 
 class Attachment(Input):

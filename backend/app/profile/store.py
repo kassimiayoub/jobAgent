@@ -8,8 +8,8 @@ from sqlalchemy.orm import Session
 from app.database import Activity
 from app.profile.models import CV, Item, Master
 from app.profile.languages import needs_language_review, programming_name
-from app.profile.review import fingerprint, identities, review_queue
-from app.profile.schema import Approve, Attachment, CATALOG, CORE, Record, Save, Snapshot
+from app.profile.review import LOCAL_PROJECT_SOURCE, fingerprint, relationship, review_queue
+from app.profile.schema import Approve, Attachment, CATALOG, CORE, Proposal, Record, Save, Snapshot
 
 
 @contextmanager
@@ -61,9 +61,8 @@ def save(db: Session, data: Save):
     proposal = item(db, data.proposal_id, False) if data.proposal_id else None
     target = item(db, data.entry_id, True) if data.entry_id else None
     if proposal and not target:
-        keys = set(identities(fact.section, fact.value, fact.fields))
-        existing = db.scalars(select(Item).where(Item.verified.is_(True), Item.section == fact.section))
-        if any(keys.intersection(identities(row.section, row.value, row.fields)) for row in existing):
+        existing = db.scalars(select(Item).where(Item.verified.is_(True)))
+        if any(relationship(fact.section, fact.value, fact.fields, row) for row in existing):
             raise HTTPException(409, "Review the matching verified entry before replacing it")
     if (target and target.section != fact.section
             and {target.section, fact.section} != {"language", "programming"}):
@@ -98,7 +97,7 @@ def clear(db: Session):
     db.execute(delete(Item))
     db.execute(delete(CV))
 
-def stage_markdown(db: Session, candidates: list[dict]) -> dict:
+def stage_unique(db: Session, candidates: list[dict], pdf: tuple[str, bytes] | None = None) -> dict:
     existing = db.execute(select(Item.section, Item.value, Item.fields))
     seen = {fingerprint(*row) for row in existing}
     unique = []
@@ -107,7 +106,7 @@ def stage_markdown(db: Session, candidates: list[dict]) -> dict:
         if key not in seen:
             unique.append(row)
             seen.add(key)
-    stage(db, unique)
+    stage(db, unique, pdf)
     return {"proposals": len(unique), "duplicates": len(candidates)-len(unique)}
 
 
@@ -121,3 +120,35 @@ def approve(db: Session, batch: Approve):
         raise HTTPException(409, "Profile holds up to 500 verified entries")
     for row in db.scalars(select(Item).where(Item.id.in_(selected))):
         row.verified = True
+
+
+def selected_proposals(db: Session, batch: Approve) -> list[Proposal]:
+    pending = {p.id: p for p in review_queue(db)}
+    if len(batch.ids) != len(set(batch.ids)) or not set(batch.ids) <= pending.keys():
+        raise HTTPException(409, "Select existing pending proposals only")
+    return [pending[key] for key in batch.ids]
+
+
+def preview_rejection(engine, batch: Approve) -> list[Proposal]:
+    with Session(engine) as db:
+        db.execute(text("BEGIN"))
+        if db.get_one(Master, 1).revision != batch.revision:
+            raise HTTPException(409, "Profile changed. Reload and select proposals again")
+        return selected_proposals(db, batch)
+
+
+def reject(db: Session, batch: Approve):
+    for proposal in selected_proposals(db, batch):
+        db.delete(item(db, proposal.id, False))
+
+
+def suggest_jobagent(db: Session) -> dict:
+    # Repository capabilities are contextual evidence. Ownership belongs in owner-reviewed responsibilities.
+    return stage_unique(db, [{
+        "section": "project", "value": "JobAgent", "source": LOCAL_PROJECT_SOURCE,
+        "fields": {
+            "details": "Local-first internship discovery, matching and application tracking assistant.",
+            "features": "Bounded employer-feed discovery, evidence-based matching, and manual application tracking.",
+            "technologies": "Python, FastAPI, SQLite, React, TypeScript",
+        },
+    }])

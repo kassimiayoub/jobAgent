@@ -1,6 +1,7 @@
 export type Section = {key:string; label:string; group:string; multiple:boolean; fields:Record<string,string>}
 export type Fact = {section:string; value:string; fields:Record<string,string>}
-export type ProfileItem = Fact & {id:number; source:string; status?:"ready"|"duplicate"|"conflict"|"needs_review"; matches?:number[]}
+export type ReviewStatus = "ready" | "equivalent" | "partial" | "duplicate" | "conflict" | "invalid" | "needs_review"
+export type ProfileItem = Fact & {id:number; source:string; status?:ReviewStatus; matches?:number[]}
 export type ProfileData = {
   revision:number; entries:ProfileItem[]; proposals:ProfileItem[]; completeness:number
   missing:string[]; language_review?:number[]; pdfs:{id:number; label:string}[]

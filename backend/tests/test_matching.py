@@ -281,3 +281,25 @@ def test_list_and_detail_mark_old_analysis_stale_together(client):
     detail = client.get(f"{BASE}/jobs/{saved}").json()
     assert listed["analysis_state"] == detail["analysis_state"] == "stale"
     assert listed["match_score"] is detail["match_score"] is detail["analysis"] is None
+
+
+def test_repeated_programming_evidence_and_project_scope():
+    from types import SimpleNamespace
+    from app.matching.rules import evaluate
+
+    posting = SimpleNamespace(title="Software engineering internship", location="", priority=1, description=(
+        "Responsibilities\nDevelop software and integrate generative AI.\n"
+        "Required Skills\nJavaScript and Gemini API."
+    ))
+    records = [
+        SimpleNamespace(id=1, section="programming", value="JavaScript", fields={}),
+        SimpleNamespace(id=2, section="project", value="Synthetic Docs",
+                        fields={"features": "Gemini-assisted summarization, rewriting and translation."}),
+    ]
+    duplicate = SimpleNamespace(id=3, section="skill", value="JS", fields={})
+    result = evaluate(posting, records)
+    assert evaluate(posting, [*records, duplicate]) == result
+    assert result["matching"] == ["JavaScript"] and result["required_gaps"] == ["Gemini API"]
+    assert "Synthetic Docs" in result["projects"]
+    ai, = [row for row in result["role_evidence"] if row["topic"] == "AI application development"]
+    assert ai["scope"] == "team_context" and ai["fact_id"] == 2

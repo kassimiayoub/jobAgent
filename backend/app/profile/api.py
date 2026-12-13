@@ -1,4 +1,5 @@
 import asyncio
+from hmac import compare_digest, digest
 import secrets
 from pathlib import Path
 from typing import Literal
@@ -15,7 +16,7 @@ from app.profile.imports import PDF_LIMIT, github_candidates, pdf_candidates
 from app.profile.markdown import MARKDOWN_LIMIT, markdown_document, parse_markdown
 from app.profile.suggestion import Suggestion, suggest_section
 from app.profile.models import CV
-from app.profile.schema import Approve, CATALOG, GithubInput, Save, Snapshot
+from app.profile.schema import Approve, CATALOG, GithubInput, Reject, RejectionPreview, Save, Snapshot
 
 router = APIRouter(
     prefix="/api/profile", tags=["Profile"],
@@ -120,8 +121,7 @@ async def import_pdf(request: Request):
         content = bytes(data)
         rows = await asyncio.to_thread(pdf_candidates, content, name)
         with store.change(request.app.state.engine, "CV import ready for review") as db:
-            store.stage(db, rows, (name, content))
-    return {"proposals":len(rows)}
+            return store.stage_unique(db, rows, (name, content))
 
 
 @router.post("/imports/github", status_code=201)
@@ -177,7 +177,7 @@ async def import_markdown(request: Request):
         if not proposals:
             raise HTTPException(422, "Fill in at least one profile entry")
         with store.change(request.app.state.engine, "Markdown import reviewed for duplicates") as db:
-            return store.stage_markdown(db, proposals)
+            return store.stage_unique(db, proposals)
 
 
 @router.post("/proposals/approve", status_code=204)
@@ -198,3 +198,28 @@ async def suggest(key: int, request: Request) -> Suggestion:
         raise HTTPException(409, "A local suggestion is already running")
     async with lock:
         return await suggest_section(value)
+
+
+def rejection_token(data: Approve, request: Request) -> str:
+    message = f"profile-rejection:{data.revision}:" + ",".join(map(str, data.ids))
+    return digest(request.app.state.browser_session.encode(), message.encode(), "sha256").hex()
+
+
+@router.post("/proposals/reject/preview")
+def preview_rejection(data: Approve, request: Request) -> RejectionPreview:
+    items = store.preview_rejection(request.app.state.engine, data)
+    return RejectionPreview(items=items, preview_token=rejection_token(data, request))
+
+
+@router.post("/proposals/reject", status_code=204)
+def reject_proposals(data: Reject, request: Request):
+    if not compare_digest(data.preview_token, rejection_token(data, request)):
+        raise HTTPException(409, "Preview the exact selection again before rejecting proposals")
+    with store.change(request.app.state.engine, "Selected profile proposals rejected", data.revision) as db:
+        store.reject(db, data)
+
+
+@router.post("/imports/local-jobagent", status_code=201)
+def suggest_jobagent(request: Request):
+    with store.change(request.app.state.engine, "Local project suggestion prepared") as db:
+        return store.suggest_jobagent(db)

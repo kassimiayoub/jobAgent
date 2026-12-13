@@ -4,7 +4,7 @@ import re
 from app.discovery.rules import fold
 
 DOMAINS = {
-    "AI application development": r"\b(?:ai[- ](?:powered|assisted)|generative ai|intelligence artificielle|ia|genai|llms?|large language models?|ai agents?|agents? intelligents?|gemini api|google gemini|openai)\b",
+    "AI application development": r"\b(?:ai[- ](?:powered|assisted)|generative ai|intelligence artificielle|ia|genai|llms?|large language models?|ai agents?|agents? intelligents?|gemini(?:[- ](?:api|assisted|powered))?|google gemini|openai)\b",
     "Workflow automation": r"\b(?:automat\w*|workflows?|pipelines?|ci/cd|power automate)\b",
     "Systems programming": r"(?<!\w)c\+\+\d*|\b(?:embedded|embarque\w*|systems? programming|programmation systeme|irc|ipc|socket server)\b",
     "Linux environments": r"\b(?:linux|gnu/linux)\b",
@@ -34,10 +34,15 @@ def domains(value):
 def role_evidence(targets, records, key_for_skill):
     """Prefer personally scoped evidence. A team feature is context only."""
     candidate = {}
+    seen_skills = set()
     for row in records:
         if row.section in {"skill", "programming", "framework"}:
-            skills = domains(row.value)
-            if key_for_skill(row.value) in PROGRAMMING:
+            skill = key_for_skill(row.value)
+            if skill in seen_skills:
+                continue
+            seen_skills.add(skill)
+            skills = domains(skill) | domains(row.value)
+            if skill in PROGRAMMING:
                 skills.add("Software development")
             for topic in skills:
                 candidate.setdefault(topic, []).append((row, "verified_skill", row.value))

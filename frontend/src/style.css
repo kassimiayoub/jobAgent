@@ -330,3 +330,28 @@ main button.chip { min-height: 27px; padding: 2px 8px; border-radius: 30px; back
 .toast { position: fixed; z-index: 5; bottom: 18px; right: 18px; max-width: min(350px,calc(100vw - 36px)); padding: 10px 10px 10px 14px; display: flex; gap: 10px; align-items: center; border: 1px solid var(--line); border-radius: 12px; background: var(--card); box-shadow: var(--shadow-popover); }
 .toast p { color: var(--ink); }
 main .toast button { min-height: 29px; padding: 2px 8px; }
+
+.profile-evidence-heading { margin: 14px 0 6px; font-size: .9rem; }
+.profile-record-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 310px), 1fr)); gap: 12px; }
+.profile article.profile-record { padding: 14px; border: 1px solid var(--line); border-radius: 11px; background: var(--paper); }
+.profile-record h4, .profile-section h4 { font-size: 1rem; font-weight: 650; margin: 0 0 6px; overflow-wrap: anywhere; }
+.profile-record details { margin: 8px 0; }
+.profile-skill-list { display: flex; flex-wrap: wrap; align-items: start; gap: 7px; }
+.profile-skill { max-width: 100%; overflow-wrap: anywhere; }
+.profile-skill summary { width: fit-content; padding: 5px 10px; border: 1px solid var(--line); border-radius: 18px; background: var(--paper); cursor: pointer; font-size: .84rem; }
+.profile-skill[open] { flex-basis: 100%; }
+.profile-skill[open] > div { margin: 5px 0; padding: 10px; border: 1px solid var(--line); border-radius: 8px; }
+.profile-review-filters { display: grid; grid-template-columns: minmax(0, 2fr) repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 8px; }
+.profile-proposal-header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.profile-proposal-header label { margin: 0; }
+.profile-proposal-values { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 8px; margin-top: 8px; }
+.profile-proposal-values > div { min-width: 0; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--paper); }
+.profile-proposal-values p { margin: 4px 0; }
+.profile-rejection-list { max-height: 45vh; overflow: auto; padding-inline-start: 1.5rem; overflow-wrap: anywhere; }
+.profile-rejection-list li { padding: 4px 0; }
+.profile-rejection-list small { display: block; }
+.profile-comparison { margin-top: 7px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; }
+.profile-comparison > summary { cursor: pointer; }
+@media (max-width: 650px) {
+  .profile-review-filters { grid-template-columns: minmax(0, 1fr); gap: 0; }
+}
