@@ -20,7 +20,7 @@ from app.matching.rules import VERSION
 def candidates(db, policy):
     cutoff = datetime.now(ZoneInfo(policy.timezone)).date() - timedelta(days=policy.max_age)
     query = select(Job).where(
-        Job.priority > 0, ~Job.unavailable, Job.state != "dismissed", Job.published >= cutoff, func.length(func.trim(Job.description)) > 0,
+        Job.priority > 0, ~Job.unavailable, Job.state != "dismissed", Job.published >= cutoff, Job.has_description,
         ~select(Application.id).where(Application.job_id == Job.id).exists(),
     )
     if policy.cross_location_fallback:
@@ -90,7 +90,7 @@ async def execute(ctx, task):
             with Session(state.engine) as db:
                 search = db.get_one(Search, key)
                 added = sum(r["added"] for r in search.reports)
-                completed_queries += sum("error" not in r for r in search.reports)
+                completed_queries += sum("error" not in r and "next_offset" not in r for r in search.reports)
                 paused |= search.status == "paused"
                 incomplete |= search.status not in {"completed", "paused"}
             ctx.increment("discovered", added - run["initial"])
@@ -104,7 +104,7 @@ async def execute(ctx, task):
     elif task == "analysis":
         with Session(state.engine) as db:
             ids = list(db.scalars(candidates(db, policy).with_only_columns(Job.id).where(
-                func.coalesce(Job.analysis["version"].as_string(), "") != VERSION
+                func.coalesce(Job.analysis_version, "") != VERSION
             ).order_by(geography_order(), Job.priority.desc(), Job.published.desc(), Job.id).limit(policy.analysis_limit)))
         for key in ids:
             ctx.check(f"Analyzing opportunity {key}")

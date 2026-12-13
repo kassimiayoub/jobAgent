@@ -511,3 +511,75 @@ def test_theodo_uses_documented_casablanca_board_query():
     with httpx.Client(transport=httpx.MockTransport(upstream)) as transport:
         fields = normalize(fetch("theodo", cfg, transport)[0], cfg, ["Python"])
     assert fields["company"] == "Theodo" and fields["skills"] == ["Python"]
+
+
+def test_resume_provider_cursor_keeps_results_and_deduplicates(client):
+    cfg = Config(sources=["scalian"], keywords=["stage"], locations=["Morocco"], days=0, limit=100)
+    with Session(client.app.state.engine) as db, db.begin():
+        from app.discovery.service import record_batch
+        row = Search(started=datetime.now(UTC), config=cfg.model_dump(), reports=[], status="paused")
+        db.add(row)
+        db.flush()
+        unit = cfg.model_copy(update={"location": "Morocco", "keyword": "stage"})
+        record_batch(db, row, "scalian", unit, {"rows": [ROW], "next_offset": 20}, [], set())
+        key = row.id
+
+    calls = []
+
+    async def next_page(source, config):
+        calls.append((source, config._page_offset))
+        return {"rows": [ROW, ROW | {"id": "page-two", "title": "Stage PFE backend page two",
+                                     "job_url": "https://example.org/jobs/2"}]}
+
+    client.app.state.discovery.fetch = next_page
+    assert client.post(f"{BASE}/searches/{key}/resume", json={}).is_success
+    run = finish(client)
+    assert run["status"] == "completed" and calls == [("scalian", 20)]
+    report, = run["reports"]
+    assert report["pages"] == 2 and report["added"] == 2 and report["distinct"] == 2
+    assert report["rejections"]["duplicate"] == 1 and "next_offset" not in report
+    assert "job_ids" not in report
+
+
+def test_public_provider_offsets_are_forwarded():
+    from app.discovery.sources import fetch_page
+
+    def upstream(request):
+        if request.url.host == "api.smartrecruiters.com":
+            assert request.url.params["offset"] == "20"
+            assert request.url.params["limit"] == "20"
+            return httpx.Response(200, json={"content": [], "totalFound": 20})
+        assert request.url.host == "api.lever.co"
+        assert request.url.params["skip"] == "20"
+        return httpx.Response(200, json=[])
+
+    with httpx.Client(transport=httpx.MockTransport(upstream)) as transport:
+        for source in ("scalian", "theodo"):
+            config = Config(limit=100, sources=[source], location="Morocco")
+            config._page_offset = 20
+            assert fetch_page(source, config, transport) == {"rows": []}
+
+
+def test_paging_budget_reports_partial_results(client, monkeypatch):
+    from types import SimpleNamespace
+
+    clock = [datetime.now(UTC).timestamp()]
+    calls = []
+
+    def advance():
+        clock[0] += 120
+        return clock[0]
+
+    async def fake(source, cfg):
+        calls.append(cfg._page_offset)
+        return {"rows": [ROW | {"location": "Paris, France"}], "next_offset": cfg._page_offset + 20}
+
+    monkeypatch.setattr("app.discovery.service.time", SimpleNamespace(time=advance))
+    client.app.state.discovery.fetch = fake
+    client.post(BASE + "/searches", json={"sources": ["scalian"], "location": "Morocco", "limit": 100}).raise_for_status()
+    run = finish(client)
+    assert run["status"] == "partial"
+    assert calls == list(range(0, 160, 20))
+    report, = run["reports"]
+    assert report["pages"] == 8 and report["filtered"] == 8
+    assert report["limit_reason"] == "Provider page budget reached" and "next_offset" not in report

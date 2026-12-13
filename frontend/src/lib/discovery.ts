@@ -35,6 +35,7 @@ export type Listing = {
   relevance: "relevant" | "irrelevant" | "uncertain"
   match_score?: number | null
   analysis?: Analysis | null
+  analysis_state?: "current" | "stale" | "pending"
   priority: number
   skills: string[]
   description?: string
@@ -57,6 +58,9 @@ export type Run = {
     filtered: number
     rejections?: Record<string, number>
     error?: string
+    pages?: number
+    next_offset?: number
+    limit_reason?: string
   }[]
 }
 export async function discover<T>(path: string, body?: unknown): Promise<T> {
@@ -79,10 +83,18 @@ export type Analysis = {
   preferred_gaps?: string[]
   workplace?: string
   talking_points?: string[]
-  score: number
+  score: number | null
+  assessment_scope?: string
+  role_score?: number | null
+  role_evidence?: { topic: string; scope: string; candidate?: string; candidate_excerpt?: string; job_excerpt: string; points: number; note?: string }[]
+  technical_groups?: { label: string; category: string; status: string; excerpt: string; matches: string[] }[]
+  transferable?: string[]
+  learning_points?: string[]
+  conditions?: Record<string, string>
+  recommendation?: string
   basis: string
   technical_score?: number | null
-  evidence_coverage?: number
+  evidence_coverage?: number | null
   unresolved_requirements?: string[]
   status: string
   eligibility: string

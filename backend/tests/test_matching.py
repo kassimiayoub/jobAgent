@@ -203,7 +203,7 @@ def test_alternative_and_start_range_do_not_inflate_suitability():
     ))
     result = evaluate(job, [SimpleNamespace(section="skill",value="JavaScript",fields={})])
     assert result["technical_score"] == 100
-    assert result["score"] < 100 and result["basis"] == "2 of 2 comparable evidence points"
+    assert result["score"] is None and result["basis"].startswith("Technical 2/2")
     assert "Start · 2027-01 to 2027-03" in result["requirements"]
     assert "Language · English assessment" in result["unresolved_requirements"]
 
@@ -222,7 +222,62 @@ def test_technical_environment_is_separate_from_standalone_required_skills():
     ))
     result = evaluate(posting, [])
     assert result["responsibilities"] == ["Design an interface."]
-    assert result["required_skills"] == ["Linux", "C++"]
+    assert result["required_skills"] == ["C++", "Embedded Linux"]
     assert result["preferred_skills"] == ["Python", "CMake"]
     assert "Optional · Git" in result["requirements"]
     assert "Education · engineering school / master" in result["requirements"]
+
+
+def test_semantic_role_evidence_keeps_team_and_transfer_scope(client, monkeypatch):
+    monkeypatch.setenv("JOBAGENT_MATCH_PROVIDER", "rules")
+    save(client, "programming", "C++").raise_for_status()
+    save(client, "skill", "Linux").raise_for_status()
+    save(client, "project", "Synthetic Docs", fields={
+        "features": "The collaborative project integrates the Gemini API for AI-assisted documents.",
+        "responsibilities": "Worked on setup. Individual ownership has not been confirmed.",
+    }).raise_for_status()
+    save(client, "project", "Synthetic IRC", fields={
+        "responsibilities": "Implemented IRC commands in C++.",
+    }).raise_for_status()
+
+    def assess(slug, title, description):
+        job = client.post(BASE + "/jobs/manual", json={
+            "url": f"https://example.test/{slug}", "title": title, "description": description,
+            "location": "Casablanca, Morocco",
+        }).raise_for_status().json()["id"]
+        path = f"{BASE}/jobs/{job}"
+        result = client.post(path + "/analyze", json={}).raise_for_status().json()
+        assert client.get(path).json()["analysis_state"] == "current"
+        assert client.get(path).json()["analysis"] == result
+        return result
+
+    ai = assess("ai", "AI Engineer Internship",
+                "Responsibilities: Develop AI agents and LLM applications. Automate workflows. Qualifications: Final-year engineering student.")
+    assert 0 < ai["score"] < 100 and ai["technical_score"] is None
+    assert any(row["candidate"] == "Synthetic Docs" and row["scope"] == "team_context"
+               for row in ai["role_evidence"] if row["topic"] == "AI application development")
+    assert not ai["matching"] and ai["unresolved_requirements"]
+    embedded = assess("embedded", "Embedded Software Internship",
+                      "Responsibilities: Develop embedded software. Required: C++ or Java and Embedded Linux.")
+    assert embedded["matching"] == ["C++"]
+    assert embedded["required_gaps"] == ["Embedded Linux"]
+    assert embedded["transferable"] and "Synthetic IRC" in embedded["projects"]
+    generic = assess("generic", "Stage PFE", "Qualifications: Final-year engineering student. Duration: 6 months.")
+    assert generic["score"] is None and generic["technical_score"] is None
+    assert "Review software relevance" in generic["recommendation"]
+
+
+def test_list_and_detail_mark_old_analysis_stale_together(client):
+    from sqlalchemy.orm import Session
+    from app.discovery.models import Job
+
+    saved = client.post(BASE + "/jobs/manual", json={
+        "url": "https://example.test/legacy", "title": "Backend internship", "description": "Required: Python.",
+    }).raise_for_status().json()["id"]
+    with Session(client.app.state.engine) as db, db.begin():
+        job = db.get(Job, saved)
+        job.match_score, job.analysis = 67, {"version": "matching-v5", "score": 67}
+    listed = client.get(BASE + "/jobs").json()["items"][0]
+    detail = client.get(f"{BASE}/jobs/{saved}").json()
+    assert listed["analysis_state"] == detail["analysis_state"] == "stale"
+    assert listed["match_score"] is detail["match_score"] is detail["analysis"] is None

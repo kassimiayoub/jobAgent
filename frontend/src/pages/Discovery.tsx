@@ -43,6 +43,7 @@ export function JobDetails({ id }: { id: string }) {
     queryKey: ["discovery", "detail", id],
     queryFn: () => discover<Listing>("/jobs/" + id),
     retry: false,
+    refetchInterval: (query) => query.state.data?.analysis ? 30000 : 15000,
   })
   const action = useAction()
   if (query.error) return <Failure error={query.error} />
@@ -96,15 +97,36 @@ export function JobDetails({ id }: { id: string }) {
             ? "Retry analysis"
             : "Analyze job"}
       </button>
+      {!job.analysis && <p>{job.analysis_state === "stale" ? "Analysis needs a refresh after a matching update." : "Analysis is pending. Analyze this job or wait for the scheduled analysis."}</p>}
       {job.analysis && (
         <section>
-          <h3>Match · {job.analysis.score}/100</h3>
+          <h3>{job.analysis.score == null ? "Match not scored" : `Match · ${job.analysis.score}/100`}</h3>
           <p>
-            {job.analysis.basis} · {job.analysis.status} · {job.analysis.eligibility}
+            {job.analysis.basis}{job.analysis.assessment_scope ? ` · ${job.analysis.assessment_scope}` : ""} · {job.analysis.status} · {job.analysis.eligibility}
             {job.analysis.technical_score != null && ` · Technical compatibility ${job.analysis.technical_score}/100`}
             {job.analysis.workplace && ` · Workplace ${job.analysis.workplace.toLowerCase()}`}
             {job.analysis.evidence_coverage != null && ` · Evidence coverage ${job.analysis.evidence_coverage}%`}
           </p>
+          {job.analysis.recommendation && <p>{job.analysis.recommendation}</p>}
+          {job.analysis.role_score != null && <p>Role evidence · {job.analysis.role_score}/100</p>}
+          {job.analysis.conditions && Object.keys(job.analysis.conditions).length > 0 &&
+            <ul>{Object.entries(job.analysis.conditions).map(([label, state]) =>
+              <li key={label}>{label} · {state === "unknown" ? "needs confirmation" : state}</li>)}</ul>}
+          {job.analysis.technical_groups?.length ? <details>
+            <summary>Technical comparisons</summary>
+            <ul>{job.analysis.technical_groups.map((item) => <li key={item.category + item.label}>
+              <strong>{item.label}</strong> · {item.category.toLowerCase()} · {item.status}
+              <p>{item.excerpt}</p>
+            </li>)}</ul>
+          </details> : null}
+          {job.analysis.role_evidence?.length ? <details>
+            <summary>How verified evidence relates to the role</summary>
+            <ul>{job.analysis.role_evidence.map((item) => <li key={item.topic}>
+              <strong>{item.topic}</strong> · {item.scope.replaceAll("_", " ")}
+              {item.candidate && <p>{item.candidate} · {item.candidate_excerpt}</p>}
+              <p>{item.job_excerpt}</p>{item.note && <p>{item.note}</p>}
+            </li>)}</ul>
+          </details> : null}
           {(
             [
               ["Posting summary", "summary"],
@@ -115,6 +137,8 @@ export function JobDetails({ id }: { id: string }) {
               ["Skills without verified evidence", "missing"],
               ["Preferred skills without verified evidence", "preferred_gaps"],
               ["Matching skills", "matching"],
+              ["Transferable skills", "transferable"],
+              ["Review before an interview", "learning_points"],
               ["Requirements", "requirements"],
               ["Relevant projects", "projects"],
               ["Relevant experience", "experience"],
@@ -258,7 +282,7 @@ function SearchForm({
               <input
                 type="number"
                 min={i === 2 ? 1 : 0}
-                max={[365, 36, 10][i]}
+                max={[365, 36, 100][i]}
                 value={form[k]}
                 onChange={(e) => update(k, Number(e.target.value))}
               />
@@ -438,6 +462,7 @@ const rejectionLabels: Record<string, string> = {
   location: "outside selected geography",
   unknown_location: "location unavailable",
   stale: "stale listings",
+  unavailable_details: "listing closed during retrieval",
   unknown_date: "publication date unavailable",
   duration: "duration mismatch or unavailable",
   keyword: "keyword mismatch",
@@ -484,6 +509,9 @@ function RunSources({ run }: { run: Run }) {
                   (r.seen === 0
                     ? "Source returned zero listings"
                     : `${r.seen} examined · ${r.added} new · ${r.existing} existing · ${r.filtered} filtered`)}
+                {r.pages ? ` · ${r.pages} provider pages` : ""}
+                {r.next_offset != null ? " · More results queued" : ""}
+                {r.limit_reason ? ` · ${r.limit_reason}` : ""}
               </p>
             ))}
           </details>
@@ -540,10 +568,11 @@ export function Discovery() {
       params.toString(),
       latest.data?.[0]?.id,
       latest.data?.[0]?.status,
-      latest.data?.[0]?.reports.length,
+      latest.data?.[0]?.reports.reduce((total, report) => total + (report.pages ?? 1), 0),
     ],
     queryFn: () => discover<{ items: Listing[]; total: number }>("/jobs?" + params),
     enabled: !!settings.data,
+    refetchInterval: 30000,
   })
   const cache = useQueryClient()
   const batch = useMutation({
@@ -584,7 +613,7 @@ export function Discovery() {
               {(r.config.locations ?? [r.config.location || "All locations"]).join(", ")}
             </b>
             <p>
-              {new Date(r.started).toLocaleString()} · {r.status} · {r.reports.length}/
+              {new Date(r.started).toLocaleString()} · {r.status} · {r.reports.filter(report => report.next_offset == null).length}/
               {r.config.sources.length *
                 (r.config.keywords?.length ?? 1) *
                 (r.config.locations?.length ?? 1)}{" "}
@@ -691,7 +720,7 @@ export function Discovery() {
                     <td>{j.state}<small> · {j.availability === "unavailable" || j.availability === "incomplete"
                       ? availabilityLabels[j.availability] : j.relevance === "uncertain" ? "Needs relevance review" : j.relevance}</small></td>
                     <td>
-                      {j.match_score == null ? "Unanalyzed" : j.match_score + "/100"}{" "}
+                      {j.match_score == null ? (j.analysis_state === "current" ? "Insufficient evidence" : j.analysis_state === "stale" ? "Needs refresh" : "Pending analysis") : j.match_score + "/100"}{" "}
                       <button
                         disabled={cancel.isPending || batch.isPending}
                         onClick={() => cancel.mutate({ path: "/jobs/" + j.id + "/analyze", body: {} })}

@@ -25,11 +25,14 @@ from app.discovery.rules import (
     safe_url,
 )
 from app.discovery.service import event, store_job
+from app.matching.rules import VERSION
 
 router = APIRouter(prefix="/api/profile/discovery", tags=["Discovery"])
 
 
 def brief(job):
+    assessment = ("current" if job.analysis_version == VERSION else "stale"
+                  if job.analysis_version or job.match_score is not None else "pending")
     return {
         k: getattr(job, k)
         for k in (
@@ -42,10 +45,11 @@ def brief(job):
             "source",
             "state",
             "priority",
-            "match_score",
             "skills",
         )
     } | {
+        "match_score": job.match_score if assessment == "current" else None,
+        "analysis_state": assessment,
         "freshness": freshness(job.published),
         "last_verified": job.last_seen.replace(tzinfo=UTC) if job.last_seen else None,
         "availability": ("unavailable" if job.unavailable else "incomplete" if not job.has_description
@@ -258,7 +262,7 @@ def history(request: Request, page: int = Query(1, ge=1)):
                 "status": r.status,
                 "config": r.config,
                 "current": r.current,
-                "reports": r.reports,
+                "reports": [{k: v for k, v in report.items() if k != "job_ids"} for report in r.reports],
             }
             for r in db.scalars(
                 select(Search)
@@ -274,7 +278,7 @@ def stats(request: Request):
     with Session(request.app.state.engine) as db:
         age = default_age()
         cutoff = datetime.now(UTC).date() - timedelta(days=age)
-        available = Job.state != "dismissed"
+        available = (Job.state != "dismissed") & ~Job.unavailable
         recent = Job.published >= cutoff
         return {
             "total": db.scalar(select(func.count(Job.id))),
@@ -282,7 +286,7 @@ def stats(request: Request):
                 select(func.count(Job.id)).where(available, Job.priority > 0, *([recent] if age else []))
             ),
             "irrelevant": db.scalar(select(func.count(Job.id)).where(Job.priority < 0)),
-            "unanalyzed": db.scalar(select(func.count(Job.id)).where(Job.match_score.is_(None))),
+            "unanalyzed": db.scalar(select(func.count(Job.id)).where(func.coalesce(Job.analysis_version, "") != VERSION)),
             "stale": db.scalar(select(func.count(Job.id)).where(Job.published < cutoff)) if age else 0,
             "searches": db.scalar(select(func.count(Search.id))),
             "recent": [
@@ -331,7 +335,13 @@ def jobs(
         "company": Job.company.asc(),
         "recent": Job.id.desc(),
     }[sort]
-    columns = (geography, order) if sort == "priority" else (order,)
+    recent = ~Job.unavailable & Job.has_description & (Job.published.is_not(None))
+    if days := default_age():
+        recent &= Job.published >= datetime.now(UTC).date() - timedelta(days=days)
+    current_score = case((Job.analysis_version == VERSION, Job.match_score))
+    columns = (recent.desc(), (Job.priority > 0).desc(), geography, order, Job.published.desc()) if sort == "priority" else (
+        (recent.desc(), current_score.desc()) if sort == "match_score" else (order,)
+    )
     with Session(request.app.state.engine) as db:
         total = db.scalar(
             select(func.count()).select_from(stmt.with_only_columns(Job.id).subquery())
@@ -355,8 +365,9 @@ def detail(key: int, request: Request):
         job = db.get(Job, key)
         if not job:
             raise HTTPException(404, "Opportunity not found")
-        return brief(job) | {
-            "analysis": job.analysis,
+        payload = brief(job)
+        return payload | {
+            "analysis": job.analysis if payload["analysis_state"] == "current" else None,
             "description": job.description,
             "original_description": job.original_description,
         }

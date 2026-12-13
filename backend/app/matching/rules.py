@@ -3,11 +3,12 @@
 import re
 
 from app.discovery.rules import destination_list, fold, location_matches, word
+from app.matching.competencies import PROGRAMMING, domains, role_evidence
 
-VERSION = "matching-v5"
+VERSION = "matching-v6"
 TECH = ("Python Django FastAPI Flask Java JavaScript TypeScript React Vue Angular SQL PostgreSQL MySQL "
         "Docker Kubernetes Linux Git GitLab Jenkins Terraform AWS Azure Go Rust PHP Laravel Spring Kotlin "
-        "C++ C# C R HTML CSS ServiceNow Node.js Ruby PowerShell Bash .NET Jira CMake GoogleTest GMock UART MCP LLM").split() + ["Power Automate"]
+        "C++ C# C R HTML CSS ServiceNow Node.js Ruby PowerShell Bash .NET Jira CMake GoogleTest GMock UART MCP LLM").split() + ["Power Automate", "Embedded Linux", "Gemini API"]
 REQUIRED = re.compile(r"\b(required|must|essential|requirements|exige\w*|obligatoire\w*|requis\w*|indispensable\w*)\b")
 PREFERRED = re.compile(r"\b(preferred|nice.to.have|a plus|souhait\w*|apprecie\w*|appreciated|idealement|atout\w*|bonus)\b|\(\s*plus\s*\)")
 CANDIDATE = re.compile(r"\b(knowledge|experience|proficiency|familiar(?:ity)?|proficient|maitris\w*|connaissance\w*|competence\w*|bases)\b")
@@ -69,6 +70,10 @@ def excerpts(description):
 
 
 def technology(term, raw, text):
+    if term == "linux":
+        return word("linux", re.sub(r"\b(?:embedded linux|linux embarque)\b", "", text))
+    if term == "embedded linux":
+        return bool(re.search(r"\b(?:embedded linux|linux embarque)\b", text))
     if term == "c++":
         return bool(re.search(r"(?<![\w+])c\+\+(?:\d{2})?(?![\w+])", text))
     if term == "llm":
@@ -206,8 +211,10 @@ def evaluate(job, records):
     terms = technologies(job.description, skills.values())
     matches, gaps, important, evidence, concerns, unknown = [], [], [], [], [], []
     supporting = {}
-    points = possible = 0
     technical_points = technical_possible = 0
+    conditions = {}
+    transferable = []
+    targets = {}
     unresolved = []
     preferred_gaps, required_gaps, conflicts = [], [], []
     duties, opening = [], []
@@ -218,64 +225,83 @@ def evaluate(job, records):
             supporting[label] = raw
 
     def assess(section, label, raw, satisfied):
-        nonlocal points, possible
         key = f"{section} · {label}"
         if key in supporting:
             return
         add(key, raw)
+        conditions[key] = "unknown" if satisfied is None else "supported" if satisfied else "conflict"
         if satisfied is None:
             unresolved.append(key)
             unknown.append(f"Verify {section.lower()} · {label}")
+        elif satisfied:
+            evidence.append(f"{section} · {label}")
         else:
-            possible += 1
-            if satisfied:
-                points += 1
-                evidence.append(f"{section} · {label}")
-            else:
-                concerns.append(f"{section} differs from verified profile · {label}")
+            concerns.append(f"{section} differs from verified profile · {label}")
             if section in {"Start", "Duration"}:
                 conflicts.append(key)
 
     groups = {}
+    technical_groups = []
     for term, (label, category, raw) in terms.items():
         add(f"{category} · {label}", raw)
         if category == "Optional":
             continue
         alternative = bool(re.search(r"\b(?:ou|or)\b", fold(raw)))
-        group = (category, raw if alternative else term)
+        if alternative:
+            clauses = re.split(r"\b(?:plus|as well as|ainsi que|and|et)\b", fold(raw))
+            clause = next((part for part in clauses if technology(term, part, part)), "")
+        else:
+            clause = ""
+        group = (category, (raw, clause) if re.search(r"\b(?:ou|or)\b", clause) else term)
         groups.setdefault(group, []).append((term, label))
-    for (category, excerpt), members in groups.items():
+    for (category, _), members in groups.items():
+        excerpt = terms[members[0][0]][2]
         weight = 4 if category == "Required" else 2
         hits = [label for term, label in members if term in skills]
         label = " / ".join(name for _, name in members)
         alternative_language = bool(re.search(
             r"\b(?:ou (?:dans )?un autre langage|or another (?:programming )?language)\b", fold(excerpt)))
-        if hits or (skills and not alternative_language):
-            possible += weight
-            technical_possible += weight
+        if not hits and alternative_language:
+            if alternate := next((name for key, name in skills.items() if key in PROGRAMMING), None):
+                hits = [alternate]
+                label += " / another programming language"
+        technical_possible += weight
+        relationship = next(((term, skills["linux"]) for term, _ in members
+                             if term == "embedded linux" and "linux" in skills), None)
         if hits:
             matches.extend(hits)
-            points += weight
             technical_points += weight
-        elif skills and not alternative_language:
-            gaps.append(label)
-            (required_gaps if category == "Required" else preferred_gaps).append(label)
-        elif category == "Required":
-            required_gaps.append(label)
-            unresolved.append(f"{category} · {label}")
-            unknown.append(f"Verify technical evidence · {label}")
+            state = "verified"
         else:
-            preferred_gaps.append(label)
+            state = "transferable" if relationship else "unverified"
+            if relationship:
+                transferable.append(f"{relationship[1]} → Embedded Linux: related operating-system experience; embedded work is unverified.")
+            if skills and not alternative_language:
+                gaps.append(label)
+            (required_gaps if category == "Required" else preferred_gaps).append(label)
+            if category == "Required":
+                unresolved.append(f"{category} · {label}")
+                unknown.append(f"Verify technical evidence · {label}")
+        technical_groups.append(dict(label=label, category=category, status=state, matches=hits,
+                                     weight=weight, excerpt=excerpt[:420]))
     if not any(category != "Optional" for _, category, _ in terms.values()):
         unknown.append("Technical requirements unspecified or unrecognized")
 
+    for topic in domains(job.title):
+        targets[topic] = job.title
     role_topics = {topic: True for topic, pattern in TOPICS.items() if re.search(pattern, fold(job.title))}
-    for section, raw, text in excerpts(job.description):
+    segments = list(excerpts(job.description))
+    structured_education = any(section in {"profile", "required"} and any(re.search(pattern, text) for pattern in EDUCATION.values())
+                               for section, _, text in segments)
+    for section, raw, text in segments:
         if section == "background" or BACKGROUND.search(text):
             continue
         if section == "duties" and len(duties) < 8:
             duties.append(raw[:420])
-        elif not section and len(opening) < 2:
+        if section in {"duties", "profile", "required"}:
+            for topic in domains(raw):
+                targets.setdefault(topic, raw[:420])
+        if not section and len(opening) < 2:
             opening.append(raw[:280])
         if section in {"profile", "duties", "preferred"}:
             for topic, pattern in TOPICS.items():
@@ -283,12 +309,16 @@ def evaluate(job, records):
                     role_topics.setdefault(topic, False)
                     add("Role interest · " + topic, raw)
         education = [label for label, pattern in EDUCATION.items() if re.search(pattern, text)]
-        if education and (section in {"profile", "required", "preferred"} or REQUIRED.search(text) or re.search(r"etudiant|student|enrolled", text)):
+        if education and (section in {"profile", "required", "preferred"} or
+                          (not structured_education and (REQUIRED.search(text) or re.search(r"etudiant|student|enrolled", text)))):
             facts = [fact_text(r) for r in records if r.section == "education"]
             accepted = any(re.search(EDUCATION[label], fact) for label in education for fact in facts)
             if section == "preferred" or PREFERRED.search(text):
                 add("Preferred education · " + " / ".join(education), raw)
             else:
+                final_year = bool(re.search(r"\b(?:final[- ]year|derniere annee)\b", text))
+                if final_year and not any(re.search(r"\b(?:final[- ]year|derniere annee)\b", fact) for fact in facts):
+                    accepted = False
                 assess("Education", " / ".join(education), raw, True if accepted else None)
         for language, pattern in LANGUAGES.items():
             if re.search(rf"\b(?:{pattern})\b", text) and (section in {"profile", "required"} or REQUIRED.search(text) or re.fullmatch(rf"(?:{pattern})[.]?", text)):
@@ -315,7 +345,7 @@ def evaluate(job, records):
                 label = date_label(earliest)
                 if earliest != latest:
                     label += " to " + date_label(latest)
-                candidate = next((value for r in records if r.section == "availability" and (value := timing(fact_text(r)))), None)
+                candidate = next((value for r in records if r.section == "availability" and not re.search(r"\b(?:if|si|confirm\w*)\b", fact_text(r)) and (value := timing(fact_text(r)))), None)
                 precision = sum(bool(part) for part in latest)
                 comparable = min(precision, sum(bool(part) for part in candidate)) if candidate else 0
                 if comparable and candidate[:comparable] != latest[:comparable]:
@@ -326,7 +356,7 @@ def evaluate(job, records):
         if re.search(r"\b(apply by|deadline|submit|send your|joindre|envoyer|date limite|postuler)\b", text):
             add("Application · " + raw, raw)
 
-    for _, raw, text in excerpts(job.description):
+    for _, raw, text in segments:
         if re.search(r"niveau d.anglais|english (?:assessment|level|proficiency)", text):
             assess("Language", "English assessment", raw, None)
     for group in ("Education", "Experience", "Language", "Duration", "Start"):
@@ -353,11 +383,57 @@ def evaluate(job, records):
         talking_points.append("Explain how you applied " + ", ".join(matches[:3]) + " to work relevant to this posting")
     if duties:
         talking_points.append("Identify which posted responsibility best fits your documented work")
-    overall = round(100 * points / possible) if possible else 0
-    if concerns or unresolved:
-        overall = min(overall, 89)
+    scope = role_evidence(dict(sorted(targets.items())), records, skill_key)
+    relevance = getattr(job, "priority", None)
+    if relevance is None:
+        from app.discovery.rules import relevance_priority
+        relevance = relevance_priority(job.title, job.description)
+    role_points = sum(row["points"] for row in scope)
+    role_possible = 3 * len(scope)
+    role_score = round(100 * role_points / role_possible) if role_points and relevance > 0 else None
+    technical_score = round(100 * technical_points / technical_possible) if technical_points else None
+    for row in scope:
+        if row.get("section") == "experience" and row["candidate"] not in experience:
+            experience.append(row["candidate"])
+
+    overall = None
+    if relevance > 0 and (role_points or technical_points):
+        components = [(role_score, 40)] if role_score is not None else []
+        if technical_score is not None:
+            components.append((technical_score, 60))
+        overall = round(sum(score * weight for score, weight in components) / sum(weight for _, weight in components))
+        substantive_conditions = any(key.startswith(("Education ·", "Start ·", "Duration ·"))
+                                     and value == "supported" for key, value in conditions.items())
+        if overall == 100 and (unresolved or technical_score is None or not substantive_conditions):
+            overall = None
+    known = sum(status != "unknown" for status in conditions.values()) + sum(group["status"] == "verified" for group in technical_groups)
+    assessed = len(conditions) + len(technical_groups)
+    if relevance <= 0:
+        recommendation = "Review software relevance and responsibilities before using a match score."
+    elif overall is None:
+        recommendation = "Potential opportunity · insufficient comparable evidence."
+    elif conflicts:
+        recommendation = "Deprioritize until the confirmed schedule conflict is resolved."
+    elif required_gaps or unresolved:
+        recommendation = "Potential opportunity · confirm eligibility and check mandatory qualifications."
+    else:
+        recommendation = "Review the opportunity against the verified evidence and confirm remaining eligibility."
+    for row in scope:
+        if row["scope"] == "transferable":
+            transferable.append(f"{row['candidate']} → {row['topic']}: {row['note']}")
+    learning = [f"Review {group['label']} ({group['category'].lower()})" for group in technical_groups
+                if group["status"] != "verified"]
+    if not learning and relevance > 0:
+        learning = [f"Practice discussing {row['topic'].lower()} in the context of the listed duties."
+                    for row in scope if row["scope"] in {"unverified", "transferable", "team_context"}][:3]
     return dict(
         version=VERSION, score=overall,
+        assessment_scope=("combined" if role_score is not None and technical_score is not None else
+                          "role evidence only" if role_score is not None else
+                          "technical evidence only" if technical_score is not None else "unscored"),
+        role_score=role_score, role_evidence=scope, technical_groups=technical_groups,
+        transferable=list(dict.fromkeys(transferable)), conditions=conditions, recommendation=recommendation,
+        learning_points=learning[:8],
         summary=opening or duties[:2],
         responsibilities=duties,
         required_skills=[label for label, category, _ in terms.values() if category == "Required"],
@@ -367,10 +443,11 @@ def evaluate(job, records):
         incompatibilities=conflicts,
         workplace=work_mode,
         talking_points=talking_points,
-        technical_score=round(100 * technical_points / technical_possible) if technical_possible else None,
+        technical_score=technical_score,
         unresolved_requirements=list(dict.fromkeys(unresolved)),
-        evidence_coverage=round(100 * possible / (possible + len(unresolved))) if possible else 0,
-        basis=f"{points} of {possible} comparable evidence points",
+        evidence_coverage=round(100 * known / assessed) if assessed and (relevance > 0 or technical_groups) else None,
+        basis=(f"Technical {technical_points}/{technical_possible} · role evidence {role_points}/{role_possible}"
+               if technical_possible or role_possible else "No comparable technical or role evidence"),
         matching=matches, missing=gaps, requirements=important,
         supporting={label: excerpt[:420] for label, excerpt in supporting.items()},
         unknown=list(dict.fromkeys(unknown)), concerns=concerns, evidence=evidence,

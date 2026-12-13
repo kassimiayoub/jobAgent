@@ -6,7 +6,7 @@ from datetime import UTC, date, datetime, timedelta
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, PrivateAttr, field_validator
 from app.profile.store import verified_entries
 
 KEYWORDS = [
@@ -34,6 +34,7 @@ KEYWORDS = [
 SMART_TENANTS = {
     "inetum": "Inetum2", "alten": "ALTEN", "devoteam": "Devoteam", "sqli": "SQLI1",
     "coface": "Coface", "scalian": "Scalian", "trigo": "trigo", "talan": "Talan",
+    "digitalvirgo": "DigitalVirgo", "wavestone": "Wavestone1",
 }
 LEVER_BOARDS = {"scaleway": ("Scaleway", None), "theodo": ("Theodo", "Casablanca")}
 FIXED_FEEDS = {"nuitee", "arbeitnow", *LEVER_BOARDS}
@@ -49,6 +50,8 @@ SOURCES = {
     "scalian": "Scalian · SmartRecruiters",
     "trigo": "TRIGO · SmartRecruiters",
     "talan": "Talan · SmartRecruiters",
+    "digitalvirgo": "Digital Virgo · SmartRecruiters",
+    "wavestone": "Wavestone · SmartRecruiters",
     "theodo": "Theodo Maroc · Lever",
     "screeningpass": "Screeningpass · France",
     "arbeitnow": "Arbeitnow · Europe",
@@ -84,7 +87,8 @@ class Config(BaseModel):
     days: int = Field(default_factory=default_age, ge=0, le=365)
     months: int = Field(0, ge=0, le=36)
     skill: Short = ""
-    limit: int = Field(5, ge=1, le=10)
+    limit: int = Field(20, ge=1, le=100)
+    _page_offset: int = PrivateAttr(default=0)
     sources: list[str] = Field(
         default_factory=lambda: ["devoteam"], min_length=1, max_length=len(SOURCES)
     )

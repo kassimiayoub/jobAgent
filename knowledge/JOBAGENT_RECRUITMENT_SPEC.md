@@ -1,6 +1,6 @@
 # JobAgent — Recruitment knowledge and quality specification
 
-Version 1.2 · 13 December 2026 · Discovery-first product direction
+Version 1.3 · 13 December 2026 · Discovery-first product direction
 
 ## 1. Product mission and non-negotiable boundaries
 
@@ -53,6 +53,10 @@ Suggested implementation: versioned Markdown/JSON rules under knowledge/, review
 Reference PDFs are owner-managed workspace files. Local comparison reports lexical overlap, possible conflicts in comparable fields and additional or unclassified text. A comparison cannot promote evidence. Only reviewed profile entries can support matching claims.
 
 ## 4. Matching and selection
+
+Keep the scope of every evidence comparison explicit. Role evidence uses a small bilingual competency taxonomy with verified standalone skills, personally scoped contributions, directional transfers and team-project context. Applied model API features do not imply model training or individual ownership. Linux evidence can transfer to embedded Linux. It does not satisfy that qualification. Numeric overall scores require comparable verified evidence and software relevance. Stale analysis is labelled consistently in list and detail views. Technical qualification, role relevance, verified conflicts and unresolved eligibility are separate outputs.
+
+Paginate only through documented interfaces. Bound each query by match count, page count and worker deadline. Save completed pages and their next cursor before proceeding, apply provider cooldowns between pages, and make hard limits and partial results visible.
 
 Extract requirements with source excerpts and type: required, preferred, optional, alternative group, responsibility, employer background. Handle French/English ambiguity (C, Go, R, vue), dates and ranges (janvier à mars 2027), degree alternatives, duration, language assessment and geography. A list joined by 'or' is one alternative requirement, not independent requirements. Distinguish 'not stated', 'stated but not parsed', and 'candidate evidence unknown'.
 

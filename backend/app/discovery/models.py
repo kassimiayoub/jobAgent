@@ -24,6 +24,7 @@ class Job(Base):
     match_score: Mapped[int | None]
     match_key: Mapped[str | None]
     analysis: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), deferred=True)
+    analysis_version = column_property(analysis["version"].as_string())
     last_seen: Mapped[datetime | None]
     unavailable: Mapped[bool] = mapped_column(server_default=text("0"))
     has_description = column_property(func.length(func.trim(description)) > 0)

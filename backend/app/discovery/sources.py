@@ -16,10 +16,11 @@ from app.discovery.rules import LEVER_BOARDS, SMART_TENANTS, Config, allowed
 
 
 class SourceError(Exception):
-    def __init__(self, message, cooldown=60, rate_limited=False):
+    def __init__(self, message, cooldown=60, rate_limited=False, status=None):
         super().__init__(message)
         self.cooldown = cooldown
         self.rate_limited = rate_limited
+        self.status = status
 
 
 class PublicBoard(Scraper):
@@ -27,6 +28,9 @@ class PublicBoard(Scraper):
         super().__init__()
         self.client = client
         self.config = config
+        self.next_offset = None
+        self.unavailable_details = 0
+        self.limited = False
 
     def read(self, url, params=None, html=False):
         with self.client.stream("GET", url, params=params) as response:
@@ -50,6 +54,7 @@ class PublicBoard(Scraper):
                     }.get(response.status_code, "provider request failed"),
                     max(60, wait),
                     response.status_code == 429,
+                    response.status_code,
                 )
             body = bytearray()
             for chunk in response.iter_bytes(16384):
@@ -73,7 +78,7 @@ class Screeningpass(PublicBoard):
             "contract_type": "apprenticeship"
             if cfg.kind == "apprenticeship"
             else "internship",
-            "limit": scraper_input.results_wanted,
+            "limit": min(10, scraper_input.results_wanted),
             "countries": "FR",
             "sort": "recent",
         }
@@ -86,7 +91,9 @@ class Screeningpass(PublicBoard):
         if cfg.months:
             params["duration_includes_months"] = cfg.months
         jobs = []
-        for summary in self.read(base, params)["jobs"][: cfg.limit]:
+        summaries = self.read(base, params)["jobs"]
+        self.limited = cfg.limit > 10 and len(summaries) >= 10
+        for summary in summaries[:min(cfg.limit, 10)]:
             time.sleep(1)
             r = self.read(base + str(UUID(summary["id"])) + "/")
             jobs.append(
@@ -124,19 +131,37 @@ class SmartRecruiters(PublicBoard):
     def scrape(self, scraper_input):
         cfg = self.config
         base = f"https://api.smartrecruiters.com/v1/companies/{self.tenant}/postings"
-        params = {"q": cfg.keyword, "limit": cfg.limit}
+        offset = cfg._page_offset
+        size = min(20, max(5, cfg.limit))
+        params = {"q": cfg.keyword, "limit": size, "offset": offset}
         countries = {"france": "fr", "morocco": "ma", "maroc": "ma"}
         if cfg.location.casefold() in countries:
             params["country"] = countries[cfg.location.casefold()]
         elif cfg.location and cfg.location.casefold() not in {"remote", "télétravail"}:
             params["city"] = cfg.location
+        payload = self.read(base, params)
+        summaries = payload["content"][:size]
+        ending = offset + len(summaries)
+        total = payload.get("totalFound")
+        if summaries and (ending < total if isinstance(total, int) else len(summaries) == size):
+            self.next_offset = ending
         jobs = []
-        for summary in self.read(base, params)["content"][: cfg.limit]:
-            time.sleep(1)
+        seen = set()
+        for summary in summaries:
             key = str(summary["id"])
+            if key in seen:
+                continue
+            seen.add(key)
             if not key.isdecimal():
                 raise SourceError("Unexpected posting identifier")
-            r = self.read(base + "/" + key)
+            time.sleep(1)
+            try:
+                r = self.read(base + "/" + key)
+            except SourceError as exc:
+                if exc.status != 404:
+                    raise
+                self.unavailable_details += 1
+                continue
             loc = r.get("location") or {}
             country = loc.get("country", "")
             labels = {"companyDescription": "About the company", "qualifications": "Qualifications",
@@ -198,10 +223,14 @@ class Lever(PublicBoard):
 
     def scrape(self, scraper_input):
         company, location = LEVER_BOARDS[self.tenant]
-        params = {"mode": "json", "limit": 100}
+        offset = self.config._page_offset
+        size = 50
+        params = {"mode": "json", "limit": size, "skip": offset}
         if location:
             params["location"] = location
-        rows = self.read(f"https://api.lever.co/v0/postings/{self.tenant}", params)
+        rows = self.read(f"https://api.lever.co/v0/postings/{self.tenant}", params)[:size]
+        if len(rows) == size:
+            self.next_offset = offset + len(rows)
         jobs = []
         for r in rows:
             categories = r.get("categories") or {}
@@ -273,14 +302,15 @@ class LicensedHelloWork(PublicBoard):
             raise SourceError(
                 "No recognizable listings page; access or page structure may have changed"
             )
+        self.limited = scraper_input.results_wanted > 10 and len(cards) > 10
         return [
             job
-            for card in cards[: scraper_input.results_wanted]
+            for card in cards[: min(10, scraper_input.results_wanted)]
             if (job := adapter._process_job(card))
         ]
 
 
-def fetch(source, cfg, client):
+def fetch_page(source, cfg, client):
     if source not in allowed():
         raise SourceError("Source is unavailable")
     if source in SMART_TENANTS:
@@ -313,7 +343,18 @@ def fetch(source, cfg, client):
             low, high = job.min_months, job.max_months
             row.update(min_months=low or high or 0, max_months=high or low or -1)
         result.append(row)
-    return result
+    response = {"rows": result}
+    if board.next_offset is not None:
+        response["next_offset"] = board.next_offset
+    if board.unavailable_details:
+        response["unavailable_details"] = board.unavailable_details
+    if board.limited:
+        response["limited"] = True
+    return response
+
+
+def fetch(source, cfg, client):
+    return fetch_page(source, cfg, client)["rows"]
 
 
 def main():
@@ -324,9 +365,9 @@ def main():
             trust_env=False,
             headers={"User-Agent": "JobAgent/0.3 personal internship discovery"},
         ) as client:
-            response = {
-                "rows": fetch(request["source"], Config(**request["config"]), client)
-            }
+            config = Config(**request["config"])
+            config._page_offset = request.get("offset", 0)
+            response = fetch_page(request["source"], config, client)
     except SourceError as exc:
         response = {
             "error": str(exc),
