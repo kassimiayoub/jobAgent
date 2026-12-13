@@ -144,14 +144,16 @@ export function JobDetails({ id }: { id: string }) {
       <Card className="panel" id="job-overview">
         <SectionHeader title="Opportunity analysis" description={analysis?.assessment_scope} action={
           <button className="secondary" disabled={action.isPending} onClick={() => action.mutate({
-            path: "/jobs/" + id + "/analyze" + (analysis?.status === "Fallback" ? "?retry=true" : ""), body: {},
+            path: "/jobs/" + id + "/analyze", body: {},
           })}><ScanSearch size={16} aria-hidden="true" />
-            {action.isPending ? "Working…" : analysis?.status === "Fallback" ? "Retry analysis" : "Analyze job"}
+            {action.isPending ? "Working…" : "Analyze job"}
           </button>
         } />
         {job.description_is_snippet && <p className="empty-copy">Jooble supplied an excerpt. Check the full listing for mandatory qualifications and academic eligibility.</p>}
         {analysis ? <>
           <h3 className="match-title">{analysis.score == null ? "Match not scored" : `Match · ${analysis.score}/100`}</h3>
+          {analysis.priority_label && <Badge tone={analysis.priority_label === "Strong opportunity" ? "success" :
+            analysis.priority_label === "Confirmed incompatibility" ? "warning" : "neutral"}>{analysis.priority_label}</Badge>}
           {analysis.recommendation && <p>{analysis.recommendation}</p>}
           <div className="compatibility-grid">
             <Compatibility label="Technical compatibility" value={analysis.technical_score} />
@@ -159,7 +161,14 @@ export function JobDetails({ id }: { id: string }) {
             <Compatibility label="Evidence coverage" value={analysis.evidence_coverage} />
             <div className="compatibility"><span>Eligibility</span><strong className="unscored">{analysis.eligibility}</strong></div>
           </div>
-          <p className="empty-copy">{analysis.basis} · {analysis.status}</p>
+          <p className="empty-copy">{analysis.basis}</p>
+          {analysis.coverage_counts && analysis.coverage_counts.extracted > 0 && <p className="empty-copy">
+            Evidence resolved for {analysis.coverage_counts.compared} of {analysis.coverage_counts.extracted} extracted criteria.
+          </p>}
+          <details className="inline-disclosure"><summary><DisclosureLabel>How this assessment was made</DisclosureLabel></summary>
+            <p>{analysis.method ?? analysis.status}</p>
+            <p>Technical compatibility covers named qualifications. Role evidence covers work and competency topics relevant to this posting.</p>
+          </details>
           {!!analysis.summary?.length && <div className="evidence-section"><h3>Posting summary</h3><EvidenceList items={analysis.summary} /></div>}
         </> : <EmptyState icon={ScanSearch} title={job.analysis_state === "stale" ? "Analysis needs a refresh" : "Analysis pending"}
           description={job.analysis_stale_reason ?? "Analyze the posting to compare it with your verified experience."} />}
@@ -173,8 +182,19 @@ export function JobDetails({ id }: { id: string }) {
         <div className="detail-grid">
           <Card className="panel" id="job-duties">
             <SectionHeader title="Responsibilities" /><EvidenceList items={analysis.responsibilities} />
-            <div className="evidence-section"><h3>Required qualifications</h3><EvidenceList items={analysis.required_skills} /></div>
+            <div className="evidence-section"><h3>Required technical qualifications</h3>
+              {analysis.required_skills?.length ? <EvidenceList items={analysis.required_skills} /> : <p>No named technical prerequisites extracted.</p>}
+            </div>
             <div className="evidence-section"><h3>Preferred qualifications</h3><EvidenceList items={analysis.preferred_skills} /></div>
+            {!!analysis.work_technologies?.length && <div className="evidence-section">
+              <h3>Technologies mentioned in the work</h3><EvidenceList items={analysis.work_technologies} />
+            </div>}
+            {!!analysis.competency_fit?.length && <div className="evidence-section"><h3>Broader competencies</h3>
+              <ul className="evidence-list">{analysis.competency_fit.map(item => <li key={item.topic}>
+                <strong>{item.topic}</strong> · {item.category.toLowerCase()} · {item.scope.replaceAll("_", " ")}
+                {item.candidate && <p>{item.candidate}</p>}<p>{item.job_excerpt}</p>
+              </li>)}</ul>
+            </div>}
             {!!analysis.requirements?.length && <details className="inline-disclosure"><summary><DisclosureLabel>Original requirement excerpts</DisclosureLabel></summary>
               <ul className="evidence-list">{analysis.requirements.map(label =>
                 <li key={label}><strong>{label}</strong>{analysis.supporting?.[label] && <p>{analysis.supporting[label]}</p>}</li>)}</ul>
@@ -185,9 +205,15 @@ export function JobDetails({ id }: { id: string }) {
             <div className="evidence-section"><h3>Verified matching skills</h3><EvidenceList items={analysis.matching} /></div>
             <div className="evidence-section"><h3>Transferable skills</h3><EvidenceList items={analysis.transferable} /></div>
             <div className="evidence-section"><h3>Missing or unverified qualifications</h3><EvidenceList items={analysis.required_gaps ?? analysis.missing} />
+              {!!analysis.required_competency_gaps?.length && <><h3>Required competencies to confirm</h3><EvidenceList items={analysis.required_competency_gaps} /></>}
               {!!analysis.preferred_gaps?.length && <><h3>Preferred skills to verify</h3><EvidenceList items={analysis.preferred_gaps} /></>}
             </div>
-            <div className="evidence-section"><h3>Relevant projects and experience</h3><EvidenceList items={[...analysis.projects, ...analysis.experience]} /></div>
+            <div className="evidence-section"><h3>Relevant projects and experience</h3>
+              {analysis.candidate_examples?.length ? <ul className="evidence-list">{analysis.candidate_examples.map((item, index) =>
+                <li key={item.name + index}><strong>{item.name}</strong> · {item.section === "experience" ? "Professional experience" : "Project"} · {item.scope.replaceAll("_", " ")}
+                  {item.topics.length > 0 && <small>{item.topics.join(", ")}</small>}<p>{item.excerpt}</p>
+                </li>)}</ul> : <EvidenceList items={[...analysis.projects, ...analysis.experience]} />}
+            </div>
             {!!analysis.role_evidence?.length && <details className="inline-disclosure"><summary><DisclosureLabel>How evidence relates to the job</DisclosureLabel></summary>
               <ul className="evidence-list">{analysis.role_evidence.map((item) => <li key={item.topic}>
                 <strong>{item.topic}</strong> · {item.scope.replaceAll("_", " ")}
@@ -204,7 +230,8 @@ export function JobDetails({ id }: { id: string }) {
           <Card className="panel" id="job-eligibility">
             <SectionHeader title="Eligibility and open questions" />
             {Object.keys(analysis.conditions ?? {}).length ? <ul className="evidence-list">{Object.entries(analysis.conditions ?? {}).map(([label, state]) =>
-              <li key={label}>{label} · <Badge tone={state === "supported" ? "success" : "warning"}>{state === "unknown" ? "Needs confirmation" : state}</Badge></li>)}</ul> : <p className="empty-copy">Academic eligibility, start date, or duration may need confirmation.</p>}
+              <li key={label}>{label} · <Badge tone={state === "supported" ? "success" : "warning"}>{state === "unknown" ? "Needs confirmation" : state === "potential" ? "Potentially relevant education · confirm level" : state}</Badge></li>)}</ul> : <p className="empty-copy">Academic eligibility, start date, or duration may need confirmation.</p>}
+            {analysis.geography && <p>{analysis.geography}</p>}
             <EvidenceList items={analysis.unknown} />
             {!!analysis.apply?.length && <><h3>Reasons to consider</h3><EvidenceList items={analysis.apply} /></>}
             {!!analysis.skip?.length && <><h3>Concerns to review</h3><EvidenceList items={analysis.skip} /></>}

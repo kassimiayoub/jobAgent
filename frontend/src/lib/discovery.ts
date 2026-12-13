@@ -115,6 +115,14 @@ export type Analysis = {
   required_gaps?: string[]
   preferred_gaps?: string[]
   workplace?: string
+  geography?: string
+  priority_label?: string
+  method?: string
+  coverage_counts?: { compared: number; extracted: number } | null
+  work_technologies?: string[]
+  required_competency_gaps?: string[]
+  competency_fit?: {topic: string; scope: string; category: string; candidate?: string; job_excerpt: string}[]
+  candidate_examples?: {name: string; section: string; scope: string; excerpt: string; topics: string[]}[]
   talking_points?: string[]
   score: number | null
   assessment_scope?: string

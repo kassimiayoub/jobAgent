@@ -1,6 +1,6 @@
 # JobAgent — Recruitment knowledge and quality specification
 
-Version 1.5 · 13 December 2026 · Discovery-first product direction
+Version 1.6 · 13 December 2026 · Discovery-first product direction
 
 ## 1. Product mission and non-negotiable boundaries
 
@@ -61,6 +61,8 @@ Keep the scope of every evidence comparison explicit. Role evidence uses a small
 Paginate only through documented interfaces. Bound each query by match count, page count and worker deadline. Save completed pages and their next cursor before proceeding, apply provider cooldowns between pages, and make hard limits and partial results visible.
 
 Extract requirements with source excerpts and type: required, preferred, optional, alternative group, responsibility, employer background. Handle French/English ambiguity (C, Go, R, vue), dates and ranges (janvier à mars 2027), degree alternatives, duration, language assessment and geography. A list joined by 'or' is one alternative requirement, not independent requirements. Distinguish 'not stated', 'stated but not parsed', and 'candidate evidence unknown'.
+
+Keep named prerequisites, broad competency expectations and technologies used in the work separate. Use verified project excerpts and scope labels for application recommendations. A posted academic level or language proficiency needs comparable, explicit candidate evidence. Geography is a search preference and does not prove relocation. Deterministic matching is the current method. The optional local highlight selector remains a synthetic benchmark because the model failed the grounding check.
 
 Display four separate concepts:
 - Technical compatibility: verified matches against extracted technical requirements; no evidence = unknown, not perfect.

@@ -43,7 +43,7 @@ Owner enrichment stores the supplied public HTTPS link without requesting it. Co
 
 ## Matching
 
-The matching API uses the protected discovery namespace. It reads only matching-related sections through verified_entries and evaluates normalized posting text locally. A provider interface isolates Ollama from scoring. The profile suggestion and matching paths share one inference lock. Ollama uses loopback HTTP, a 2048-token context, strict JSON validation, at most two chat attempts within 32 seconds, and keep_alive zero. Accepted model output consists solely of validated indices into the supplied requirement list.
+The matching API uses the protected discovery namespace. It reads only matching-related sections through verified_entries and evaluates normalized posting text locally. Matching uses deterministic structured parsing and scoped evidence comparison. The local benchmark can exercise the separate loopback highlight adapter with 2,048 tokens, strict index validation and immediate unload. The benchmark failed to demonstrate grounded selection, so manual and scheduled job assessments have no inference step. Other local model features keep their own access controls.
 
 The discovered job stores a nullable score, an input signature and deferred JSON for the current and previous assessment. Database triggers mark semantic posting and verified evidence changes stale and bring eligible scheduled analysis forward. Link, timestamp and shortlist updates preserve the assessment. An immediate transaction rechecks the input signature before saving. Dashboard and scheduler use the same assessment path, with percentage indicators unavailable for provider excerpts.
 
