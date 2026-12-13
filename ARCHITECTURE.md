@@ -37,6 +37,8 @@ Runs store validated keyword and location arrays along with the original scalar 
 
 SQLite stores the source description and normalized display text. Canonical application URLs, source identifiers and cross-source title/company/location matching reduce duplicates. A duplicate keeps the first record and the owner’s decision. Manual URL import uses the same deduplication path and performs no outbound request. Query counters commit alongside the jobs, including per-source unique match increments. The paginated results omit descriptions until a detail is opened.
 
+Jooble uses a dedicated short-lived HTTPS worker with a 20-second wall deadline. The owner installs the regional key in an owner-only file. The worker sends it solely in the fixed Morocco API request path and emits sanitized provider results. SQLite reserves each request and a cooldown before network I/O. Manual connection tests and scheduled searches share the UTC ledger. Rate-limited pages keep their cursors. Jooble observations retain their original source label, listing link and update timestamp separately from publication and availability. Snippet assessments use local deterministic rules and exclude overall match scores.
+
 ## Matching
 
 The matching API uses the protected discovery namespace. It reads only matching-related sections through verified_entries and evaluates normalized posting text locally. A provider interface isolates Ollama from scoring. The profile suggestion and matching paths share one inference lock. Ollama uses loopback HTTP, a 2048-token context, strict JSON validation, at most two chat attempts within 32 seconds, and keep_alive zero. Accepted model output consists solely of validated indices into the supplied requirement list.

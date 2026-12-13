@@ -74,13 +74,17 @@ case "${1:-}" in
     rm -f -- "$unit_dir/$unit" "$share/applications/jobagent.desktop" "$share/icons/hicolor/scalable/apps/jobagent.svg"
     systemctl --user daemon-reload
     ;;
+  jooble-install)
+    load_env
+    backend/.venv/bin/python -m app.discovery.jooble install
+    ;;
   backup)
     shift
     load_env
     backend/.venv/bin/python -m app.maintenance "$@"
     ;;
   *)
-    echo "Usage: $0 {setup|start|stop|restart|status|logs|resources|enable|disable|update|uninstall|backup [create|list|validate NAME|restore NAME]}"
+    echo "Usage: $0 {setup|start|stop|restart|status|logs|resources|enable|disable|update|uninstall|jooble-install|backup [create|list|validate NAME|restore NAME]}"
     exit 2
     ;;
 esac

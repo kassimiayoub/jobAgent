@@ -12,6 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.agent.models import Control, Policy
+from app.discovery import jooble
 from app.discovery.models import Job, SavedSearch, Search, SourceLimit
 from app.profile.store import verified_entries
 from app.discovery.rules import (
@@ -55,8 +56,12 @@ def brief(job):
         "analysis_state": assessment,
         "freshness": freshness(job.published),
         "last_verified": job.last_seen.replace(tzinfo=UTC) if job.last_seen else None,
-        "availability": ("unavailable" if job.unavailable else "incomplete" if not job.has_description
-                         else "stale" if freshness(job.published) == "stale" else
+        "jooble_url": job.jooble_url,
+        "jooble_origin": job.jooble_origin,
+        "jooble_updated": job.jooble_updated.replace(tzinfo=UTC) if job.jooble_updated else None,
+        "description_is_snippet": job.description_is_snippet,
+        "availability": ("unavailable" if job.unavailable else "stale" if freshness(job.published) == "stale"
+                         else "incomplete" if not job.has_description or job.description_is_snippet else
                          "provider_seen" if job.last_seen else "unverified"),
         "relevance": "relevant" if job.priority > 0 else "irrelevant" if job.priority < 0 else "uncertain",
     }
@@ -81,7 +86,7 @@ def config(request: Request):
 def source_status(request: Request):
     with Session(request.app.state.engine) as db:
         states = {row.source: row for row in db.scalars(select(SourceLimit))}
-        return {
+        result = {
             source: {
                 "available": row.available,
                 "checked": row.checked,
@@ -89,8 +94,14 @@ def source_status(request: Request):
             }
             if (row := states.get(source))
             else {"available": 0, "checked": None, "error": None}
-            for source in allowed()
+            for source in allowed() if source != jooble.SOURCE
         }
+    return {**result, jooble.SOURCE: request.app.state.discovery.jooble_status()}
+
+
+@router.post("/sources/jooble/test")
+async def test_jooble(request: Request):
+    return await request.app.state.discovery.test_jooble()
 
 
 class Preset(BaseModel):
@@ -199,9 +210,10 @@ def manual_import(body: ManualListing, request: Request):
         )
         if created:
             event(db, "Manual job link saved")
-        elif not job.description.strip() and body.description.strip():
+        elif (not job.description.strip() or job.description_is_snippet) and body.description.strip():
+            job.description_is_snippet = False
             job.description = job.original_description = body.description
-            job.title, job.company, job.location = title, company or job.company, location or job.location
+            job.title, job.company, job.location = body.title.strip() or job.title, company or job.company, location or job.location
             job.published = body.published or job.published
             job.priority = relevance_priority(job.title, job.description)
             event(db, "Incomplete job listing supplemented")
@@ -214,6 +226,8 @@ async def start(config: Config, request: Request):
 
 
 def enqueue(config: Config, request: Request, *, resume=False, search_id=None):
+    if not config.combinations():
+        raise HTTPException(422, "Select a Moroccan location for Jooble or include another source.")
     try:
         with Session(request.app.state.engine) as db, db.begin():
             _, skills, _ = preferences(db)
@@ -265,6 +279,8 @@ def history(request: Request, page: int = Query(1, ge=1)):
                 "status": r.status,
                 "config": r.config,
                 "current": r.current,
+                "planned": len(Config.model_construct(**r.config).combinations()),
+                "jooble_requests": r.jooble_requests,
                 "reports": [{k: v for k, v in report.items() if k != "job_ids"} for report in r.reports],
             }
             for r in db.scalars(
@@ -309,15 +325,15 @@ def stats(request: Request):
                                                         "indeed-manual": "Indeed · manual"}.get(source, source)),
                          "count": count} for source, count in source_counts],
             "strong": db.scalar(select(func.count(Job.id)).where(
-                available, Job.priority > 0, Job.analysis_version == VERSION, Job.match_score >= policy.minimum_score,
+                available, Job.priority > 0, ~Job.description_is_snippet, Job.analysis_version == VERSION, Job.match_score >= policy.minimum_score,
                 func.coalesce(func.json_array_length(Job.analysis["required_gaps"]), 0) == 0, *([recent] if age else []),
             )),
             "review": db.scalar(select(func.count(Job.id)).where(available, Job.priority >= 0, or_(
-                Job.priority == 0, ~Job.has_description, func.coalesce(Job.analysis_version, "") != VERSION,
+                Job.priority == 0, ~Job.has_description, Job.description_is_snippet, func.coalesce(Job.analysis_version, "") != VERSION,
                 Job.match_score.is_(None), func.json_array_length(Job.analysis["unresolved_requirements"]) > 0,
             ))),
             "relevant": db.scalar(
-                select(func.count(Job.id)).where(available, Job.priority > 0, *([recent] if age else []))
+                select(func.count(Job.id)).where(available, Job.priority > 0, *([or_(recent, Job.published.is_(None) & (Job.source == jooble.SOURCE))] if age else []))
             ),
             "irrelevant": db.scalar(select(func.count(Job.id)).where(Job.priority < 0)),
             "unanalyzed": db.scalar(select(func.count(Job.id)).where(func.coalesce(Job.analysis_version, "") != VERSION)),

@@ -1,4 +1,5 @@
 import asyncio
+from contextlib import suppress
 import json
 import os
 import sys
@@ -6,11 +7,14 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-from sqlalchemy import or_, select, update
+from sqlalchemy import or_, select, text, update
 from sqlalchemy.orm import Session
 from app.database import Activity
-from app.discovery.models import Job, Search, SourceLimit
-from app.discovery.rules import FIXED_FEEDS, SMART_TENANTS, canonical_url, fold, normalize
+from app.discovery import jooble
+from app.discovery.models import Job, JoobleUsage, Search, SourceLimit
+from app.discovery.rules import (
+    COUNTRIES, FIXED_FEEDS, SMART_TENANTS, Config, canonical_url, fold, job_identity, moroccan_city_aliases, normalize,
+)
 
 
 def event(db, message):
@@ -18,12 +22,25 @@ def event(db, message):
 
 
 def provider_keyword(source, keyword):
+    if source == jooble.SOURCE:
+        if fold(keyword) in {"stage pfe", "stage informatique", "stage pfe informatique"}:
+            return "Stage PFE informatique"
+        return keyword or "Stage PFE informatique"
     if source in SMART_TENANTS:
         generic = {"stage pfe", "stage informatique", "stage pfe informatique",
                    "stage developpement logiciel", "software development internship",
                    "software engineer intern", "software engineering internship"}
-        if fold(keyword) in generic:
-            return "stage" if fold(keyword).startswith("stage") else "intern"
+        term = fold(keyword)
+        if term in generic:
+            return "stage" if term.startswith("stage") else "intern"
+        for short, equivalents in {
+            "backend": {"stage developpeur backend", "backend developer intern"},
+            "frontend": {"stage developpement frontend", "frontend development internship"},
+            "full stack": {"stage developpeur full stack", "full stack developer intern"},
+            "devops": {"stage devops cloud", "devops intern"},
+        }.items():
+            if term in equivalents:
+                return short
     return keyword
 
 
@@ -31,15 +48,16 @@ async def fetch_source(source, cfg):
     proc = await asyncio.create_subprocess_exec(
         sys.executable,
         "-m",
-        "app.discovery.sources",
+        "app.discovery.jooble" if source == jooble.SOURCE else "app.discovery.sources",
         cwd=Path(__file__).resolve().parents[2],
-        env={**os.environ, "OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1"},
+        env={**os.environ, "OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1",
+             **({"JOBAGENT_DATA_DIR": cfg._workspace} if cfg._workspace else {})},
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.DEVNULL,
     )
     try:
-        async with asyncio.timeout(55):
+        async with asyncio.timeout(20 if source == jooble.SOURCE else 55):
             output, _ = await proc.communicate(
                 json.dumps({"source": source, "config": cfg.model_dump(), "offset": cfg._page_offset}).encode()
             )
@@ -48,7 +66,8 @@ async def fetch_source(source, cfg):
         return json.loads(output)
     finally:
         if proc.returncode is None:
-            proc.kill()
+            with suppress(ProcessLookupError):
+                proc.kill()
             await proc.wait()
 
 
@@ -64,17 +83,30 @@ def store_job(db, source, fields):
         keys.append((Job.source == source) & (Job.external_id == fields["external_id"]))
     if fields["company"]:
         identity = Job.identity == fields["identity"]
-        keys.append(
-            identity & (Job.source != source) if fields["external_id"] else identity
-        )
+        keys.append(identity & (Job.source != source) if fields["external_id"] else identity)
+        # Compare a known Moroccan city with or without its country suffix.
+        aliases = moroccan_city_aliases(fields["location"])
+        if aliases:
+            other_source = Job.source != source if source == jooble.SOURCE else Job.source == jooble.SOURCE
+            keys.append(other_source & Job.identity.in_(
+                [job_identity(fields["title"], fields["company"], alias) for alias in aliases]
+            ))
     automated = source not in {"manual", "linkedin-manual", "indeed-manual"}
     observed = datetime.now(UTC).replace(tzinfo=None) if automated else None
     old = db.scalar(select(Job).where(or_(*keys)).order_by(Job.id).limit(1))
     if old:
+        if fields.get("jooble_url"):
+            old.jooble_url = fields["jooble_url"]
+            old.jooble_origin = fields["jooble_origin"] or old.jooble_origin
+            old.jooble_updated = fields["jooble_updated"] or old.jooble_updated
         if automated and old.source == source:
-            old.skills, old.priority = fields["skills"], fields["priority"]
             old.last_seen = observed
-            old.description = fields["description"] or old.description
+            if source != jooble.SOURCE or old.description_is_snippet:
+                old.skills, old.priority = fields["skills"], fields["priority"]
+                if fields["description"]:
+                    old.description = fields["description"]
+                    if source == jooble.SOURCE:
+                        old.original_description = fields["original_description"]
             old.published = fields["published"] or old.published
         return old, False
     job = Job(source=source, last_seen=observed, **fields)
@@ -99,16 +131,23 @@ def record_batch(db, run, source, cfg, response, skills, found):
     )
     report["rejections"] = dict(report["rejections"])
     report.pop("next_offset", None)
-    keep_ids = "next_offset" in response or previous and "job_ids" in previous
+    report.pop("deferred", None)
+    report.pop("error", None)
+    keep_ids = source == jooble.SOURCE or "next_offset" in response or previous and "job_ids" in previous
     job_ids = set(report.get("job_ids", []))
-    if "error" in response:
+    if response.get("deferred"):
+        report["deferred"] = response["deferred"]
+        report["next_offset"] = previous.get("next_offset", 0) if previous else 0
+    elif response.get("run_limit"):
+        report["limit_reason"] = "Jooble request budget for this search reached"
+    elif "error" in response:
         report["error"] = response["error"]
     else:
-        skipped = response.get("unavailable_details", 0)
-        if skipped:
-            report["seen"] += skipped
-            report["filtered"] += skipped
-            report["rejections"]["unavailable_details"] = report["rejections"].get("unavailable_details", 0) + skipped
+        for reason in ("unavailable_details", "restricted_origin"):
+            if skipped := response.get(reason, 0):
+                report["seen"] += skipped
+                report["filtered"] += skipped
+                report["rejections"][reason] = report["rejections"].get(reason, 0) + skipped
         for row in response["rows"]:
             report["seen"] += 1
             fields = normalize(row, cfg, skills, rejections=report["rejections"])
@@ -150,6 +189,8 @@ class Discovery:
         self.fetch = fetch
         self.task = None
         self.active = None
+        self.transport_lock = asyncio.Lock()
+        self.workspace = Path(engine.url.database).parent
         with Session(engine) as db, db.begin():
             db.execute(
                 update(Search)
@@ -171,6 +212,73 @@ class Discovery:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
 
+    def jooble_status(self, now=None):
+        now = time.time() if now is None else now
+        day, reset = jooble.quota_window(now)
+        _, issue = jooble.credential(self.workspace)
+        with Session(self.engine) as db:
+            usage = db.get(JoobleUsage, day)
+            gate = db.get(SourceLimit, jooble.SOURCE)
+            return {
+                "configured": issue is None, "setup": issue, "error": gate.last_error if gate else None,
+                "checked": gate.checked if gate else None, "available": gate.available if gate else 0,
+                "budget": jooble.daily_budget(), "used": usage.requests if usage else 0, "resets_at": reset,
+            }
+
+    async def query_jooble(self, cfg, search_id=None):
+        async with self.transport_lock:
+            now = time.time()
+            day, reset = jooble.quota_window(now)
+            _, issue = jooble.credential(self.workspace)
+            if issue:
+                return {"error": issue}
+            with Session(self.engine) as db, db.begin():
+                db.execute(text("BEGIN IMMEDIATE"))
+                usage = db.get(JoobleUsage, day)
+                db_run = db.get(Search, search_id) if search_id else None
+                if db_run and db_run.jooble_requests >= jooble.RUN_LIMIT:
+                    return {"run_limit": True}
+                if usage and usage.requests >= jooble.daily_budget():
+                    return {"deferred": "Jooble daily budget exhausted until midnight UTC", "available": reset}
+                gate = db.get(SourceLimit, jooble.SOURCE)
+                if gate and gate.available > now:
+                    return {"deferred": "Jooble is cooling down", "available": gate.available}
+                if usage is None:
+                    db.add(JoobleUsage(day=day, requests=1))
+                else:
+                    usage.requests += 1
+                if db_run:
+                    db_run.jooble_requests += 1
+                if gate is None:
+                    gate = SourceLimit(source=jooble.SOURCE, available=0)
+                    db.add(gate)
+                # Reserve the request and cooldown before network I/O, including timeouts and interrupted requests.
+                gate.available = now + 60
+            cfg._workspace = str(self.workspace)
+            if fold(cfg.location) in COUNTRIES["Morocco"]:
+                cfg = cfg.model_copy(update={"location": "Maroc"})
+            try:
+                batch = await self.fetch(jooble.SOURCE, cfg)
+            except Exception:
+                batch = {"error": f"Jooble worker failed ({jooble.REDACTED_URL})."}
+            with Session(self.engine) as db, db.begin():
+                gate = db.get_one(SourceLimit, jooble.SOURCE)
+                gate.checked = time.time()
+                gate.last_error = batch.get("error")
+                gate.available = available = gate.checked + max(60, batch.get("cooldown", 60))
+                label = "failed" if gate.last_error else "completed"
+                event(db, f"Discovery source {jooble.SOURCE} {label}")
+            if batch.get("rate_limited"):
+                return {"deferred": "Jooble reported a rate limit", "available": available}
+            return batch
+
+    async def test_jooble(self):
+        if self.transport_lock.locked() or self.task and not self.task.done():
+            return {**self.jooble_status(), "ok": False, "error": "Finish the active search or connection test first."}
+        response = await self.query_jooble(Config(keyword="Stage PFE informatique", location="Maroc", sources=[jooble.SOURCE]))
+        error = response.get("error") or response.get("deferred")
+        return {**self.jooble_status(), "ok": not error, "error": error}
+
     async def run(self, key, cfg, skills):
         units = list(dict.fromkeys(cfg.combinations()))
         with Session(self.engine) as db:
@@ -178,6 +286,10 @@ class Discovery:
         saved = {report_key(item): item for item in reports}
         pending = [unit for unit in units if unit not in saved or "next_offset" in saved[unit]]
         total = len(units)
+        deferred = False
+        if not total:
+            self.finish(key, "partial")
+            return
         failures = sum("error" in item for item in reports)
         retried = set()
         found = {source: set() for source in cfg.sources}
@@ -198,10 +310,14 @@ class Discovery:
                         source, _, _ = min(pending, key=lambda item: gates[item[0]])
                         delay = gates[source] - now
                         run.current = f"Queued for {source} cooldown"
-                    else:
+                        if delay >= 120:
+                            unit = next((item for item in pending if item[0] == jooble.SOURCE
+                                         and gates[item[0]] - now >= 120), None)
+                    if unit is not None:
                         source, keyword, place = unit
                         run.current = f"{source} · {keyword} · {place}"
-                        db.merge(SourceLimit(source=source, available=now + 60))
+                        if source != jooble.SOURCE:
+                            db.merge(SourceLimit(source=source, available=now + 60))
                 if unit is None:
                     await asyncio.sleep(min(delay, 60))
                     continue
@@ -215,32 +331,36 @@ class Discovery:
                 cursor = saved.get(unit, {}).get("next_offset", 0)
                 provider_query = query.model_copy(update={"keyword": effective})
                 provider_query._page_offset = cursor
-                try:
-                    response = await self.fetch(source, provider_query)
-                except Exception:
-                    response = {
-                        "error": "Source worker failed or exceeded its 55-second deadline"
-                    }
-                with Session(self.engine) as db, db.begin():
-                    gate = db.get(SourceLimit, source)
-                    gate.checked = time.time()
-                    gate.last_error = response.get("error")
-                    gate.available = gate.checked + max(
-                        60, response.get("cooldown", 60)
-                    )
-                    event(
-                        db,
-                        f"Discovery source {source} "
-                        + ("failed" if gate.last_error else "completed"),
-                    )
-                if response.get("rate_limited") and (unit, cursor) not in retried:
-                    retried.add((unit, cursor))
-                    continue
+                if source == jooble.SOURCE:
+                    response = await self.query_jooble(provider_query, key)
+                else:
+                    try:
+                        async with self.transport_lock:
+                            response = await self.fetch(source, provider_query)
+                    except Exception:
+                        response = {
+                            "error": "Source worker failed or exceeded its 55-second deadline"
+                        }
+                    with Session(self.engine) as db, db.begin():
+                        gate = db.get(SourceLimit, source)
+                        gate.checked = time.time()
+                        gate.last_error = response.get("error")
+                        gate.available = gate.checked + max(
+                            60, response.get("cooldown", 60)
+                        )
+                        event(
+                            db,
+                            f"Discovery source {source} "
+                            + ("failed" if gate.last_error else "completed"),
+                        )
+                    if response.get("rate_limited") and (unit, cursor) not in retried:
+                        retried.add((unit, cursor))
+                        continue
                 # A fixed board lists the same snapshot regardless of search terms.
                 # Apply each local query to one response, then release it.
                 batch = [
                     item for item in pending if item[0] == source and (
-                        "error" in response or (
+                        "error" in response or response.get("deferred") or response.get("run_limit") or (
                             saved.get(item, {}).get("next_offset", 0) == cursor and (
                                 source in FIXED_FEEDS or
                                 (item[2] == place and provider_keyword(source, item[1]) == effective)
@@ -262,15 +382,20 @@ class Discovery:
                                 + response["error"]
                             }
                         saved[item] = record_batch(db, run, source, query, result, skills, found[source])
-                        if "next_offset" not in saved[item]:
+                        if result.get("deferred"):
+                            deferred = True
+                        if "next_offset" not in saved[item] or result.get("deferred"):
                             pending.remove(item)
+                        elif source == jooble.SOURCE:
+                            pending.remove(item)
+                            pending.append(item)
                     await asyncio.sleep(0)
                 if "error" in response:
                     failures += len(batch)
                 del response, result
             self.finish(
                 key,
-                "failed"
+                "paused" if deferred else "failed"
                 if failures == total and not any(row["seen"] for row in saved.values())
                 else "partial"
                 if failures or any(row.get("limit_reason") for row in saved.values())

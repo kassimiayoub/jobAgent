@@ -30,6 +30,10 @@ export type Listing = {
   source: string
   state: string
   last_verified?: string | null
+  jooble_url?: string | null
+  jooble_origin?: string | null
+  jooble_updated?: string | null
+  description_is_snippet?: boolean
   availability?: "unavailable" | "stale" | "incomplete" | "provider_seen" | "unverified"
   freshness: "recent" | "stale" | "unknown"
   relevance: "relevant" | "irrelevant" | "uncertain"
@@ -54,6 +58,8 @@ export type Run = {
   status: string
   config: Filters
   current: string | null
+  planned?: number
+  jooble_requests?: number
   reports: {
     source: string
     keyword?: string
@@ -65,6 +71,7 @@ export type Run = {
     filtered: number
     rejections?: Record<string, number>
     error?: string
+    deferred?: string
     pages?: number
     next_offset?: number
     limit_reason?: string
@@ -79,7 +86,10 @@ export async function discover<T>(path: string, body?: unknown): Promise<T> {
 }
 
 export type Preset = { id: number; name: string; config: Filters }
-export type SourceStatus = { available: number; checked: number | null; error: string | null }
+export type SourceStatus = {
+  available: number; checked: number | null; error: string | null
+  configured?: boolean; setup?: string | null; used?: number; budget?: number; resets_at?: number
+}
 
 export type Analysis = {
   summary?: string[]

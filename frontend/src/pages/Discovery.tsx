@@ -41,7 +41,7 @@ const availabilityLabels = {
 }
 
 function sourceName(source?: string) {
-  return source ? ({ "linkedin-manual": "LinkedIn · manual", "indeed-manual": "Indeed · manual", manual: "Manual import" }[source] ??
+  return source ? ({ "linkedin-manual": "LinkedIn · manual", "indeed-manual": "Indeed · manual", manual: "Manual import", jooble: "Jooble Morocco", forvismazars: "Forvis Mazars" }[source] ??
     source[0].toUpperCase() + source.slice(1)) : "Source unspecified"
 }
 
@@ -90,12 +90,15 @@ export function JobDetails({ id }: { id: string }) {
           <div><dt>Published</dt><dd>{job.published ?? "Date unavailable"}</dd></div>
           <div><dt>Source</dt><dd>{sourceName(job.source)}</dd></div>
           <div><dt>Last seen in source</dt><dd>{job.last_verified ? new Date(job.last_verified).toLocaleDateString() : "Unverified"}</dd></div>
+          {job.jooble_updated && <div><dt>Updated by Jooble</dt><dd>{new Date(job.jooble_updated).toLocaleString()}</dd></div>}
+          {job.jooble_origin && <div><dt>Original source reported by Jooble</dt><dd>{job.jooble_origin}</dd></div>}
           <div><dt>Workplace</dt><dd>{analysis?.workplace || "Unspecified"}</dd></div>
         </dl>
         <div className="toolbar">
           {job.url && <a className="button primary" href={job.url} target="_blank" rel="noopener noreferrer">
-            Original application link <ArrowUpRight size={16} aria-hidden="true" />
+            {job.source === "jooble" ? "Open Jooble listing" : "Original application link"} <ArrowUpRight size={16} aria-hidden="true" />
           </a>}
+          {job.jooble_url && job.source !== "jooble" && <a className="button" href={job.jooble_url} target="_blank" rel="noopener noreferrer">Also listed on Jooble</a>}
           <TrackApplication job={id}/>
           <button disabled={action.isPending} onClick={() => action.mutate({
             path: "/jobs/" + id + "/state", body: { state: job.state === "shortlisted" ? "discovered" : "shortlisted" },
@@ -124,6 +127,7 @@ export function JobDetails({ id }: { id: string }) {
             {action.isPending ? "Working…" : analysis?.status === "Fallback" ? "Retry analysis" : "Analyze job"}
           </button>
         } />
+        {job.description_is_snippet && <p className="empty-copy">Jooble supplied an excerpt. Check the full listing for mandatory qualifications and academic eligibility.</p>}
         {analysis ? <>
           <h3 className="match-title">{analysis.score == null ? "Match not scored" : `Match · ${analysis.score}/100`}</h3>
           {analysis.recommendation && <p>{analysis.recommendation}</p>}
@@ -190,7 +194,7 @@ export function JobDetails({ id }: { id: string }) {
         </div>
       </>}
       <Card className="panel" id="job-original">
-        <SectionHeader title="Original job description" />
+        <SectionHeader title={job.description_is_snippet ? "Jooble listing excerpt" : "Original job description"} />
         <p className="posting-text">{job.description || "Incomplete listing. Open the original posting and paste its description using Import a job URL."}</p>
       </Card>
     </div>
@@ -221,6 +225,11 @@ function SearchForm({
     queryKey: ["discovery", "sources"],
     queryFn: () => discover<Record<string, SourceStatus>>("/sources"),
     refetchInterval: running ? 2000 : 15000,
+  })
+  const client = useQueryClient()
+  const probe = useMutation({
+    mutationFn: () => discover<{ok: boolean; error: string | null}>("/sources/jooble/test", {}),
+    onSettled: () => client.invalidateQueries({ queryKey: ["discovery", "sources"] }),
   })
   const [now, setNow] = useState(Date.now() / 1000)
   useEffect(() => {
@@ -254,7 +263,7 @@ function SearchForm({
   }
   return (
     <Card className="panel">
-      <SectionHeader title="Search configuration" description={`${terms.length * places.length * form.sources.length} planned queries`} action={
+      <SectionHeader title="Search configuration" description={`${terms.length * places.length * form.sources.length} possible query combinations`} action={
         <button aria-expanded={configurationOpen} aria-controls="discovery-configuration" onClick={() => setConfigurationOpen(!configurationOpen)}>
           <SlidersHorizontal size={16} aria-hidden="true" />{configurationOpen ? "Collapse filters" : "Configure search"}
         </button>
@@ -331,7 +340,7 @@ function SearchForm({
                 <label className="source-check">
                   <input
                     type="checkbox"
-                    disabled={wait > 0 && !form.sources.includes(k)}
+                    disabled={!form.sources.includes(k) && (wait > 0 || state?.configured === false)}
                     checked={form.sources.includes(k)}
                     onChange={(e) =>
                       update(
@@ -343,7 +352,7 @@ function SearchForm({
                   <span>
                     {name}
                     <small>
-                      {state?.error ??
+                      {state?.setup ?? state?.error ??
                         (state?.checked
                           ? "Last request succeeded"
                           : state
@@ -353,7 +362,14 @@ function SearchForm({
                     </small>
                   </span>
                 </label>
-                {wait > 0 && !form.sources.includes(k) && (
+                {k === "jooble" && <div className="toolbar">
+                  {state?.budget !== undefined && <small>{state.used ?? 0}/{state.budget} requests used · Resets at midnight UTC</small>}
+                  <button type="button" disabled={!state?.configured || running || probe.isPending || wait > 0 || (state.used ?? 0) >= (state.budget ?? 0)}
+                    onClick={() => probe.mutate()}>{probe.isPending ? "Testing…" : "Test Jooble connection"}</button>
+                  {probe.data && <small role="status">{probe.data.ok ? "Jooble responded. No listings saved by this test." : probe.data.error}</small>}
+                  {probe.error && <Failure error={probe.error} />}
+                </div>}
+                {wait > 0 && state?.configured !== false && !form.sources.includes(k) && (
                   <button type="button" onClick={() => update("sources", [...form.sources, k])}>
                     Queue {name} when available
                   </button>
@@ -364,8 +380,7 @@ function SearchForm({
         </fieldset>
         {states.error && <Failure error={states.error} />}
         <p>
-          {terms.length * places.length * form.sources.length} planned queries · Selected sources on
-          cooldown will wait their turn.
+          {terms.length * places.length * form.sources.length} possible query combinations. Jooble uses Moroccan locations and skips separate city requests when Morocco is selected.
         </p>
         <button className="primary" disabled={running || action.isPending || !valid}>
           Search now
@@ -489,6 +504,7 @@ function ManualImport({ expanded = false }: { expanded?: boolean }) {
 }
 
 const rejectionLabels: Record<string, string> = {
+  restricted_origin: "restricted original sources",
   missing_fields: "missing title, employer or valid link",
   contract: "contract mismatch",
   location: "outside selected geography",
@@ -537,7 +553,7 @@ function RunSources({ run }: { run: Run }) {
             {reports.map((r, i) => (
               <p key={i}>
                 {[r.keyword, r.location].filter(Boolean).join(" · ")} ·{" "}
-                {r.error ??
+                {r.deferred ?? r.error ??
                   (r.seen === 0
                     ? "Source returned zero listings"
                     : `${r.seen} examined · ${r.added} new · ${r.existing} existing · ${r.filtered} filtered`)}
@@ -569,7 +585,7 @@ function OtherSources() {
 }
 
 function plannedQueries(run: Run) {
-  return run.config.sources.length * (run.config.keywords?.length ?? 1) * (run.config.locations?.length ?? 1)
+  return run.planned ?? run.config.sources.length * (run.config.keywords?.length ?? 1) * (run.config.locations?.length ?? 1)
 }
 
 function completedQueries(run: Run) {
@@ -577,7 +593,7 @@ function completedQueries(run: Run) {
 }
 
 function ListingStatus({ job }: { job: Listing }) {
-  return <Badge tone={job.freshness === "stale" || job.availability === "unavailable" || job.availability === "incomplete" ? "warning" :
+  return <Badge tone={job.freshness === "unknown" || job.freshness === "stale" || job.availability === "unavailable" || job.availability === "incomplete" ? "warning" :
     job.state === "shortlisted" ? "success" : "neutral"}>{
       job.availability === "unavailable" || job.availability === "incomplete" || job.availability === "stale" ? availabilityLabels[job.availability] :
       job.state === "shortlisted" ? "Shortlisted" : job.state === "dismissed" ? "Dismissed" :
@@ -775,10 +791,8 @@ export function Discovery() {
             </b>
             <p>
               {new Date(r.started).toLocaleString()} · {r.status} · {r.reports.filter(report => report.next_offset == null).length}/
-              {r.config.sources.length *
-                (r.config.keywords?.length ?? 1) *
-                (r.config.locations?.length ?? 1)}{" "}
-              queries{r.current && " · " + r.current}
+              {plannedQueries(r)} queries{r.current && " · " + r.current}
+              {!!r.jooble_requests && ` · ${r.jooble_requests} Jooble requests`}
             </p>
             <RunSources run={r} />
             {["paused", "interrupted"].includes(r.status) &&

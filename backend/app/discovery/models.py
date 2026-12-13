@@ -1,5 +1,5 @@
 from datetime import date, datetime
-from sqlalchemy import JSON, Index, Text, UniqueConstraint, func, text
+from sqlalchemy import CheckConstraint, JSON, Index, Text, UniqueConstraint, func, text
 from sqlalchemy.orm import Mapped, column_property, mapped_column
 from app.database import Base
 
@@ -26,6 +26,10 @@ class Job(Base):
     analysis: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), deferred=True)
     analysis_version = column_property(analysis["version"].as_string())
     last_seen: Mapped[datetime | None]
+    jooble_url: Mapped[str | None]
+    jooble_origin: Mapped[str | None]
+    jooble_updated: Mapped[datetime | None]
+    description_is_snippet: Mapped[bool] = mapped_column(server_default=text("0"))
     unavailable: Mapped[bool] = mapped_column(server_default=text("0"))
     has_description = column_property(func.length(func.trim(description)) > 0)
     priority: Mapped[int] = mapped_column(index=True)
@@ -48,6 +52,7 @@ class Search(Base):
     config: Mapped[dict] = mapped_column(JSON)
     reports: Mapped[list] = mapped_column(JSON)
     current: Mapped[str | None]
+    jooble_requests: Mapped[int] = mapped_column(server_default=text("0"))
 
 
 class SourceLimit(Base):
@@ -63,3 +68,11 @@ class SavedSearch(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(unique=True)
     config: Mapped[dict] = mapped_column(JSON)
+
+
+class JoobleUsage(Base):
+    __tablename__ = "jooble_usage"
+    __table_args__ = (CheckConstraint("requests >= 0 AND requests <= 100", name="ck_jooble_requests"),)
+
+    day: Mapped[date] = mapped_column(primary_key=True)
+    requests: Mapped[int]

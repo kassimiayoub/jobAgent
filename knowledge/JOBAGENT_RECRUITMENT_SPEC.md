@@ -1,6 +1,6 @@
 # JobAgent — Recruitment knowledge and quality specification
 
-Version 1.3 · 13 December 2026 · Discovery-first product direction
+Version 1.4 · 13 December 2026 · Discovery-first product direction
 
 ## 1. Product mission and non-negotiable boundaries
 
@@ -22,7 +22,8 @@ Maintain the [source registry](DISCOVERY_SOURCES.md) with provider, official doc
 1. Existing documented employer feeds (SmartRecruiters, Greenhouse, Lever): verify usage terms and company board identifiers; reuse existing adapters. Investigate more Moroccan software employers with verified feeds, not invented endpoints.
 2. LinkedIn and Indeed: the owner creates free job alerts manually, enabling email delivery. Provide setup instructions and manual URL/description import. Before enabling automatic extraction of alert emails, check applicable service terms and Google Workspace data policy for this specific personal use. If permission is uncertain, show a local link/message review workflow and require manual import. An owner action may open a blank import form from a classified alert without forwarding message content. Do not automatically visit restricted job links or harvest third-party data. Never treat a job alert as a full job description.
 3. ReKrute, Emploi.ma, Stagiaires.ma, ANAPEC and other regional sources: investigate documented APIs, feeds or alert mechanisms; use manual import if unavailable or not clearly permitted.
-4. Official employer information: optional bounded lookups from permitted sources. Store company facts with URL and retrieval date; do not invent company missions, hiring contacts or culture.
+4. Jooble Morocco is an opt-in licensed REST source. Verify the owner’s grant for scheduled search, retention, local analysis and any private notification use. Keep publication separate from Jooble’s update timestamp. Store only bounded excerpts and their attribution and require review of incomplete leads.
+5. Official employer information: optional bounded lookups from permitted sources. Store company facts with URL and retrieval date; do not invent company missions, hiring contacts or culture.
 
 ### Search behavior
 

@@ -209,3 +209,27 @@ def test_daily_summary_and_public_application_link(client, configured):
         assert "https://jobs.smartrecruiters.com/Coface/42" in message
         assert "Docker" in message and "1 matching verified skills" in message
         assert "private" not in message.lower()
+
+
+def test_jooble_snippet_notifies_once_without_claiming_a_strong_match(client, configured):
+    worker, _ = configured
+    cfg = worker.config()
+    with write(worker.engine) as db:
+        worker.cursor(db, cfg.owner)
+    key = job(client, "Software Developer Intern")
+    with write(worker.engine) as db:
+        listing = db.get(Job, key)
+        listing.source = "jooble"
+        listing.jooble_url = "https://ma.jooble.org/jdp/8306"
+        listing.description_is_snippet = True
+        listing.match_score = 98
+        listing.analysis = {"version": VERSION, "required_gaps": []}
+        listing.published = None
+    worker.collect(cfg)
+    worker.collect(cfg)
+    with Session(worker.engine) as db:
+        deliveries = list(db.scalars(select(Delivery)))
+    delivery, = deliveries
+    assert delivery.key == f"job:{key}"
+    assert "Jooble Morocco" in delivery.message and "https://ma.jooble.org/jdp/8306" in delivery.message
+    assert "provider excerpt" in delivery.message.lower() and "Publication date unknown" in delivery.message

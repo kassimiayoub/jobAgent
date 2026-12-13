@@ -35,6 +35,8 @@ def match_signature(job, provider, records):
         job.state,
         facts,
     ]
+    if job.description_is_snippet:
+        data.append("snippet")
     return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
 
 
@@ -79,9 +81,14 @@ async def analyze(key: int, request: Request, retry: bool = False):
                 return job.analysis
             result = evaluate(job, records)
             description = job.description
+            if job.description_is_snippet:
+                result.update(score=None, assessment_scope="Provisional · provider excerpt only",
+                              eligibility="Academic eligibility needs confirmation from the full listing",
+                              recommendation="Potential opportunity. Review the full listing for requirements and eligibility.")
             eligible = (
                 os.getenv("JOBAGENT_MATCH_PROVIDER", "ollama") == "ollama"
                 and job.state == "shortlisted"
+                and not job.description_is_snippet
                 and job.priority >= 0
                 and bool(
                     result["matching"] or result["projects"] or result["experience"]

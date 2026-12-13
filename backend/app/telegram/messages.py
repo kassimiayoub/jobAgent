@@ -10,6 +10,7 @@ from sqlalchemy import String, cast, exists, func, literal, select
 from app.applications.models import Application
 from app.calendar.models import Interview
 from app.database import Activity
+from app.discovery.jooble import SOURCE as JOOBLE, listing_link
 from app.discovery.models import Job
 from app.discovery.rules import freshness, safe_url
 from app.gmail.models import Mailbox, Message
@@ -43,13 +44,16 @@ def clean(value, limit=100):
 
 
 def opportunity(job):
-    values = [clean(job.company), clean(job.title, 140), clean(job.location), clean(job.source)]
+    values = [clean(job.company), clean(job.title, 140), clean(job.location), ("Jooble Morocco" if job.source == JOOBLE else clean(job.source))]
     if job.analysis_version == VERSION and job.match_score is not None:
         values.append(f"Match {job.match_score}/100")
     return " · ".join(filter(None, values))
 
 
 def public_application(job):
+    if job.source == JOOBLE:
+        link = listing_link(job.jooble_url)
+        return "Jooble listing: " + link if link else ""
     if job.source in {"manual", "linkedin-manual", "indeed-manual", "hellowork"} or not safe_url(job.url):
         return ""
     parts = urlsplit(job.url)
@@ -61,18 +65,21 @@ def public_application(job):
 def analysis_hint(job):
     analysis = job.analysis if job.analysis_version == VERSION else {}
     if not analysis:
-        return "Potential opportunity · analysis pending or needs refresh"
+        return ("Insufficient evidence · provider excerpt only · eligibility unconfirmed"
+                if job.description_is_snippet else "Potential opportunity · analysis pending or needs refresh")
     matches = len(analysis.get("matching", []))
     gaps = len(analysis.get("required_gaps", []))
     posted = set(analysis.get("required_skills", []))
     review = [clean(label, 60) for label in analysis.get("required_gaps", []) if label in posted][:3]
     counts = f"{matches} matching verified skills · {gaps} mandatory skills to check"
-    return (counts + (" · Review posting requirements: " + ", ".join(review) if review else "")
+    prefix = "Provider excerpt only · " if job.description_is_snippet else ""
+    return (prefix + counts + (" · Review posting requirements: " + ", ".join(review) if review else "")
             + " · " + clean(analysis.get("eligibility", "Eligibility needs confirmation")))
 
 
 def job_notification(label, job):
-    return "\n".join(filter(None, (label, opportunity(job), analysis_hint(job),
+    publication = "Publication date unknown" if job.source == JOOBLE and job.published is None else ""
+    return "\n".join(filter(None, (label, opportunity(job), publication, analysis_hint(job),
                                     public_application(job), f"Review: {LOCAL}/jobs/{job.id}")))
 
 
@@ -124,7 +131,7 @@ def notification_events(db, cfg, cursor, now, gmail_owner, match_error, scope=No
     if "high_match" in settings:
         key = literal("match:") + cast(Job.id, String)
         jobs = db.scalars(select(Job).where(
-            Job.priority > 0, Job.state != "dismissed", ~Job.unavailable, Job.match_score >= cfg.minimum_score,
+            Job.priority > 0, Job.state != "dismissed", ~Job.unavailable, ~Job.description_is_snippet, Job.match_score >= cfg.minimum_score,
             Job.analysis_version == VERSION, func.coalesce(func.json_array_length(Job.analysis["required_gaps"]), 0) == 0,
             ~taken(cfg.owner, key),
         ).order_by(Job.last_seen.desc(), Job.id).limit(12))
@@ -139,7 +146,7 @@ def notification_events(db, cfg, cursor, now, gmail_owner, match_error, scope=No
         if not db.scalar(select(taken(cfg.owner, key))):
             filters = (Job.published == day, Job.priority > 0, ~Job.unavailable, Job.state != "dismissed")
             relevant, strong = db.execute(select(
-                func.count(Job.id), func.count(Job.id).filter(Job.match_score >= cfg.minimum_score, Job.analysis_version == VERSION,
+                func.count(Job.id), func.count(Job.id).filter(~Job.description_is_snippet, Job.match_score >= cfg.minimum_score, Job.analysis_version == VERSION,
                                           func.coalesce(func.json_array_length(Job.analysis["required_gaps"]), 0) == 0),
             ).where(*filters)).one()
             if relevant:

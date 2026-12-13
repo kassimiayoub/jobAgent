@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from app.applications.models import Application
 from app.calendar import api as calendar
 from app.discovery import api as discovery
+from app.discovery.jooble import SOURCE as JOOBLE
 from app.discovery.models import Job, SavedSearch, Search
 from app.discovery.rules import Config, destination_list
 from app.profile.store import verified_entries
@@ -20,7 +21,8 @@ from app.matching.rules import VERSION
 def candidates(db, policy):
     cutoff = datetime.now(ZoneInfo(policy.timezone)).date() - timedelta(days=policy.max_age)
     query = select(Job).where(
-        Job.priority > 0, ~Job.unavailable, Job.state != "dismissed", Job.published >= cutoff, Job.has_description,
+        Job.priority > 0, ~Job.unavailable, Job.state != "dismissed", Job.has_description,
+        or_(Job.published >= cutoff, (Job.source == JOOBLE) & Job.published.is_(None)),
         ~select(Application.id).where(Application.job_id == Job.id).exists(),
     )
     if policy.cross_location_fallback:
@@ -97,7 +99,7 @@ async def execute(ctx, task):
         if paused or incomplete:
             ctx.partial = paused or completed_queries > 0
             ctx.deferred = paused
-            ctx.note("Discovery reached its time budget. Unfinished queries will resume." if paused
+            ctx.note("Unfinished discovery queries will resume after their cooldown or request budget resets." if paused
                      else "Discovery provider failure. See source errors in discovery history.")
             if not ctx.partial:
                 raise HTTPException(502, "Discovery providers failed.")
@@ -105,7 +107,7 @@ async def execute(ctx, task):
         with Session(state.engine) as db:
             ids = list(db.scalars(candidates(db, policy).with_only_columns(Job.id).where(
                 func.coalesce(Job.analysis_version, "") != VERSION
-            ).order_by(geography_order(), Job.priority.desc(), Job.published.desc(), Job.id).limit(policy.analysis_limit)))
+            ).order_by(geography_order(), Job.published.is_(None), Job.priority.desc(), Job.published.desc(), Job.id).limit(policy.analysis_limit)))
         for key in ids:
             ctx.check(f"Analyzing opportunity {key}")
             if ctx.dry:

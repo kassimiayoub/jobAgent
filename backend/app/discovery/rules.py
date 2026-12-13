@@ -30,11 +30,16 @@ KEYWORDS = [
     "Database Development Internship",
     "Stage développement applications IA",
     "AI Application Development Internship",
+    "Stage logiciel embarqué",
+    "Embedded Software Internship",
+    "Stage agents IA et automatisation",
+    "AI Agents and Automation Internship",
+    "Infrastructure Engineering Internship",
 ]
 SMART_TENANTS = {
     "inetum": "Inetum2", "alten": "ALTEN", "devoteam": "Devoteam", "sqli": "SQLI1",
     "coface": "Coface", "scalian": "Scalian", "trigo": "trigo", "talan": "Talan",
-    "digitalvirgo": "DigitalVirgo", "wavestone": "Wavestone1",
+    "digitalvirgo": "DigitalVirgo", "wavestone": "Wavestone1", "forvismazars": "MAZARS",
 }
 LEVER_BOARDS = {"scaleway": ("Scaleway", None), "theodo": ("Theodo", "Casablanca")}
 FIXED_FEEDS = {"nuitee", "arbeitnow", *LEVER_BOARDS}
@@ -55,6 +60,8 @@ SOURCES = {
     "theodo": "Theodo Maroc · Lever",
     "screeningpass": "Screeningpass · France",
     "arbeitnow": "Arbeitnow · Europe",
+    "forvismazars": "Forvis Mazars · SmartRecruiters",
+    "jooble": "Jooble Morocco · official REST API",
     "hellowork": "HelloWork · licensed JobSpy access",
 }
 
@@ -89,6 +96,7 @@ class Config(BaseModel):
     skill: Short = ""
     limit: int = Field(20, ge=1, le=100)
     _page_offset: int = PrivateAttr(default=0)
+    _workspace: str | None = PrivateAttr(default=None)
     sources: list[str] = Field(
         default_factory=lambda: ["devoteam"], min_length=1, max_length=len(SOURCES)
     )
@@ -106,11 +114,16 @@ class Config(BaseModel):
         return list(result.values())
 
     def combinations(self):
+        places = self.locations or [self.location]
+        terms = self.keywords or [self.keyword]
+        # One national Jooble query covers the explicitly selected Moroccan cities.
+        national = next((place for place in places if fold(place) in COUNTRIES["Morocco"]), None)
         return [
             (source, keyword, place)
-            for place in self.locations or [self.location]
-            for keyword in self.keywords or [self.keyword]
+            for place in places
+            for keyword in terms
             for source in self.sources
+            if source != "jooble" or (place == national if national else location_matches("Morocco", place))
         ]
 
     @field_validator("sources")
@@ -230,7 +243,7 @@ COUNTRIES = {
     "France": {"france", "fr"},
 }
 CITIES = {
-    "Morocco": "casablanca rabat marrakech tanger tangier agadir fes oujda meknes kenitra tetouan sale".split(),
+    "Morocco": "casablanca rabat marrakech tanger tangier agadir fes oujda meknes kenitra tetouan sale mohammedia bouskoura safi settat el-jadida nador berrechid temara beni-mellal".split(),
     "France": "paris lyon lille bordeaux toulouse nantes marseille rennes grenoble montpellier nice strasbourg".split(),
 }
 REMOTE = {"remote", "teletravail", "a distance", "full remote", "100% remote"}
@@ -283,11 +296,12 @@ SOFTWARE = re.compile(
     r"web (?:developer|development|engineering)|programming|programmation|genie logiciel|"
     r"cybersecurite|cybersecurity|data (?:engineer|science)|machine learning|"
     r"intelligence artificielle|(?:ai|ia) (?:application|engineer)|cloud (?:engineer|engineering)|"
-    r"bases? de donnees|databases?|database development|ingenierie informatique|informatique|servicenow)\b"
+    r"bases? de donnees|databases?|database development|ingenierie informatique|informatique|servicenow|"
+    r"embedded(?: software| systems?)?|logiciel embarque|systemes embarques?|(?:ai|ia) agents?|agents? (?:ia|intelligents?)|infrastructure engineering)\b"
     r"|(?<![\w+])c\+\+(?![\w+])"
 )
 NON_SOFTWARE = re.compile(
-    r"\b(?:comptab\w*|accounting|accountant|paie|payroll|audit financier|"
+    r"\b(?:comptab\w*|accounting|accountant|paie|payroll|audit\w* financier\w*|"
     r"controle de gestion|finance|ressources humaines|human resources|rh|recrutement|talent acquisition|agent de caserne|"
     r"business development|marketing|communication|juridique|sales|customer care|pmo)\b"
 )
@@ -332,7 +346,8 @@ def normalize(row, config, skills, *, rejections=None):
     url = safe_url(row.get("job_url_direct")) or safe_url(row.get("job_url"))
     if not location and row.get("is_remote"):
         location = "Remote"
-    if not title or not company or not url:
+    jooble = bool(row.get("jooble_url"))
+    if not title or (not company and not jooble) or not url:
         return reject("missing_fields")
     desc = row.get("plain") or ""
     corpus = fold(title + " " + desc)
@@ -352,16 +367,19 @@ def normalize(row, config, skills, *, rejections=None):
         posted = date.fromisoformat(str(row.get("date_posted"))[:10])
     except ValueError:
         posted = None
-    if config.days and (
-        not posted or posted < datetime.now(UTC).date() - timedelta(days=config.days)
-    ):
-        return reject("stale" if posted else "unknown_date")
-    if config.months and not (
-        row.get("min_months", 0) <= config.months <= row.get("max_months", -1)
-        or re.search(rf"\b{config.months}\s*(mois|months?)\b", corpus)
-    ):
-        return reject("duration")
     priority = relevance_priority(title, desc)
+    if config.days and (posted is None and not (jooble and priority > 0)
+                        or posted is not None and posted < datetime.now(UTC).date() - timedelta(days=config.days)):
+        return reject("stale" if posted else "unknown_date")
+    if config.months:
+        if jooble:
+            from app.matching.rules import months
+            period = months(corpus)
+            if period and not period[0] <= config.months <= period[1]:
+                return reject("duration")
+        elif not (row.get("min_months", 0) <= config.months <= row.get("max_months", -1)
+                  or re.search(rf"\b{config.months}\s*(mois|months?)\b", corpus)):
+            return reject("duration")
     if priority < 0:
         return reject("irrelevant_role")
     tokens = [
@@ -379,10 +397,17 @@ def normalize(row, config, skills, *, rejections=None):
     terms = technologies(title + "\n" + desc, skills)
     matches = [skill for skill in skills if skill_key(skill) in terms]
     canon = canonical_url(url)
-    identity = hashlib.sha256(
-        "\x1f".join(map(fold, (title, company, location))).encode()
-    ).hexdigest()
+    identity = job_identity(title, company, location)
+    provenance = {}
+    if jooble:
+        updated = row.get("jooble_updated")
+        provenance = {
+            "jooble_url": row["jooble_url"], "jooble_origin": row.get("jooble_origin") or None,
+            "jooble_updated": datetime.fromisoformat(updated).replace(tzinfo=None) if updated else None,
+            "description_is_snippet": True,
+        }
     return dict(
+        **provenance,
         title=title,
         company=company,
         location=location,
@@ -397,6 +422,17 @@ def normalize(row, config, skills, *, rejections=None):
         priority=priority,
         skills=matches,
     )
+
+
+def job_identity(title, company, location):
+    return hashlib.sha256("\x1f".join(map(fold, (title, company, location))).encode()).hexdigest()
+
+
+def moroccan_city_aliases(location):
+    city, _, country = fold(location).partition(",")
+    if city not in CITIES["Morocco"] or (country and country.strip() not in COUNTRIES["Morocco"]):
+        return ()
+    return (city, *(f"{city}, {country}" for country in sorted(COUNTRIES["Morocco"])))
 
 
 def canonical_url(url):
