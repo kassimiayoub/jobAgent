@@ -10,18 +10,16 @@ from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
 from app.database import Activity
 from app.discovery.models import Job, Search, SourceLimit
-from app.discovery.rules import canonical_url, fold, normalize
+from app.discovery.rules import FIXED_FEEDS, SMART_TENANTS, canonical_url, fold, normalize
 
 
 def event(db, message):
     db.add(Activity(message=message, created_at=datetime.now(UTC)))
 
 
-SMART_SOURCES = {"inetum", "alten", "devoteam", "sqli", "coface"}
-
 
 def provider_keyword(source, keyword):
-    if source in SMART_SOURCES:
+    if source in SMART_TENANTS:
         generic = {"stage pfe", "stage informatique", "stage pfe informatique",
                    "stage developpement logiciel", "software development internship",
                    "software engineer intern", "software engineering internship"}
@@ -209,7 +207,7 @@ class Discovery:
                 # A fixed board lists the same snapshot regardless of search terms.
                 # Apply each local query to one response, then release it.
                 grouped = (
-                    source in {"nuitee", "scaleway", "arbeitnow"} or "error" in response
+                    source in FIXED_FEEDS or "error" in response
                 )
                 batch = (
                     [item for item in pending if item[0] == source]

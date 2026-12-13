@@ -1,6 +1,6 @@
 import { TrackApplication } from "@/pages/Applications"
 import { useEffect, useState } from "react"
-import { Link } from "react-router-dom"
+import { Link, useSearchParams } from "react-router-dom"
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query"
 import { Card } from "@/components/ui/card"
 import {
@@ -370,9 +370,9 @@ function SearchForm({
   )
 }
 
-function ManualImport() {
+function ManualImport({ expanded = false }: { expanded?: boolean }) {
   const client = useQueryClient()
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState(expanded)
   const save = useMutation({
     mutationFn: (body: Record<string, FormDataEntryValue>) =>
       discover<{ id: number; created: boolean }>("/jobs/manual", { ...body, published: body.published || null }),
@@ -509,6 +509,8 @@ function OtherSources() {
 }
 
 export function Discovery() {
+  const [routeParams] = useSearchParams()
+  const importFromAlert = routeParams.get("import") === "alert"
   const settings = useQuery({
     queryKey: ["discovery", "config"],
     queryFn: () => discover<Settings>("/config"),
@@ -566,9 +568,10 @@ export function Discovery() {
   }
   return (
     <div className="profile discovery">
+      {importFromAlert && <ManualImport key="alert" expanded />}
       <SearchForm settings={settings.data} running={!!active} onStart={() => setHistory(1)} />
       <OtherSources />
-      <ManualImport />
+      {!importFromAlert && <ManualImport />}
       <Card className="panel">
         <h2>Search history</h2>
         {active && historyPage > 1 && <button onClick={() => setHistory(1)}>View active search</button>}

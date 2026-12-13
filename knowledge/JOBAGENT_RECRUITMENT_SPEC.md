@@ -1,6 +1,6 @@
 # JobAgent — Recruitment knowledge and quality specification
 
-Version 1.1 · 12 December 2026 · Discovery-first product direction
+Version 1.2 · 13 December 2026 · Discovery-first product direction
 
 ## 1. Product mission and non-negotiable boundaries
 
@@ -20,7 +20,7 @@ Maintain the [source registry](DISCOVERY_SOURCES.md) with provider, official doc
 ### Channels
 
 1. Existing documented employer feeds (SmartRecruiters, Greenhouse, Lever): verify usage terms and company board identifiers; reuse existing adapters. Investigate more Moroccan software employers with verified feeds, not invented endpoints.
-2. LinkedIn and Indeed: the owner creates free job alerts manually, enabling email delivery. Provide setup instructions and manual URL/description import. Before enabling automatic extraction of alert emails, check applicable service terms and Google Workspace data policy for this specific personal use. If permission is uncertain, show a local link/message review workflow and require manual import. Do not automatically visit restricted job links or harvest third-party data. Never treat a job alert as a full job description.
+2. LinkedIn and Indeed: the owner creates free job alerts manually, enabling email delivery. Provide setup instructions and manual URL/description import. Before enabling automatic extraction of alert emails, check applicable service terms and Google Workspace data policy for this specific personal use. If permission is uncertain, show a local link/message review workflow and require manual import. An owner action may open a blank import form from a classified alert without forwarding message content. Do not automatically visit restricted job links or harvest third-party data. Never treat a job alert as a full job description.
 3. ReKrute, Emploi.ma, Stagiaires.ma, ANAPEC and other regional sources: investigate documented APIs, feeds or alert mechanisms; use manual import if unavailable or not clearly permitted.
 4. Official employer information: optional bounded lookups from permitted sources. Store company facts with URL and retrieval date; do not invent company missions, hiring contacts or culture.
 
@@ -197,7 +197,7 @@ Performance: existing Fedora hardware ~5.6 GiB usable RAM. No heavyweight agents
 
 Classify newsletters and career advice separately from actual recruiter invitations. For an interview, require evidence of a candidate-specific invitation or scheduling request, not simply 'entretien'. Job alerts are discovery inputs, not interviews. Distinguish confirmed date, proposed date range, missing timezone and unknown details. Review before publishing calendar events. Keep automatic mailbox pagination bounded and resumable; show scanned/relevant/ignored counts without leaking unrelated mail.
 
-Scheduler: persist checkpoints, avoid overlap, respect cooldowns and daily limits, no automatic submissions. Distinguish partial success from total failure and log safe root causes. Telegram can report relevant leads, strong matches, optional daily counts and blockers. Limit external text to public listing fields, safe application URLs and summarized fit. Local review links are desktop-only; do not expose a public server. Include verified source link when safe and useful.
+Scheduler: persist checkpoints, avoid overlap, respect cooldowns and daily limits, no automatic submissions. Distinguish partial success from total failure and log safe root causes. Telegram can report relevant leads, strong matches, a capped daily list with public application links and blockers. Limit external text to public listing fields, safe application URLs and summarized fit. Local review links are desktop-only; do not expose a public server. Include verified source link when safe and useful.
 
 ## 10. Acceptance criteria and regression benchmark
 

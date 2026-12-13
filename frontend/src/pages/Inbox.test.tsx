@@ -33,3 +33,22 @@ it("copies a reviewed recruiter reply locally without a send action", async () =
   expect(screen.queryByRole("button", { name: /send approved email/i })).toBeNull()
   expect(requests.map(([path]) => path)).toEqual(["/drafts"])
 })
+
+it("opens the owner-driven import form from a job alert without forwarding mailbox data", async () => {
+  const requests: string[] = []
+  vi.stubGlobal("fetch", async (url: string) => {
+    requests.push(url)
+    if (url.endsWith("/status")) return Response.json({ configured: true, account: "candidate@example.test" })
+    if (url.endsWith("/messages")) return Response.json([{
+      id: 1, subject: "LinkedIn job alert", sender: "alerts@example.test", received: 100,
+      category: "job_alert", facts: {}, excerpt: "Private mailbox excerpt", application_id: null,
+    }])
+    return Response.json(url.startsWith("/api/profile/applications") ? { items: [] } : [])
+  })
+  render(<QueryClientProvider client={new QueryClient()}><MemoryRouter><Inbox /></MemoryRouter></QueryClientProvider>)
+  fireEvent.click(await screen.findByRole("button", { name: "LinkedIn job alert" }))
+  const link = screen.getByRole("link", { name: "Import a job from this alert" })
+  expect(link.getAttribute("href")).toBe("/discovery?import=alert")
+  expect(screen.queryByRole("button", { name: "Prepare reply" })).toBeNull()
+  expect(requests.every(url => !url.includes("/discovery"))).toBe(true)
+})

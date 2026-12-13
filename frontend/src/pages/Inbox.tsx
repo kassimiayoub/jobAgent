@@ -204,6 +204,9 @@ function Details({ mail, onReply }: { mail: Mail; onReply: (m: Mail, reply?: str
         {mail.sender} · {new Date(mail.received).toLocaleString()}
       </p>
       <p>{mail.excerpt}</p>
+      {mail.category === "job_alert" && (
+        <p><Link to="/discovery?import=alert">Import a job from this alert</Link>. Open the original posting yourself and paste its public URL and description.</p>
+      )}
       {Object.entries(mail.facts)
         .filter(([k, v]) => k !== "reference" && v.length > 0)
         .map(([k, v]) => (
@@ -228,7 +231,7 @@ function Details({ mail, onReply }: { mail: Mail; onReply: (m: Mail, reply?: str
         <button disabled={suggest.isPending} onClick={() => suggest.mutate()}>
           Suggest with local model
         </button>
-        <button onClick={() => onReply(mail)}>Prepare reply</button>
+        {mail.category !== "job_alert" && <button onClick={() => onReply(mail)}>Prepare reply</button>}
         {mail.application_id && (
           <Link to={"/applications/" + mail.application_id}>Review application status</Link>
         )}

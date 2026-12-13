@@ -197,7 +197,9 @@ def test_daily_summary_and_public_application_link(client, configured):
     with Session(worker.engine) as db:
         rows = list(db.scalars(select(Delivery).where(Delivery.owner == cfg.owner)))
         assert len(rows) == 2
-        assert sum(row.key.startswith("digest:") for row in rows) == 1
+        digest, = [row.message for row in rows if row.key.startswith("digest:")]
+        assert "Backend internship" in digest and "https://jobs.smartrecruiters.com/Coface/42" in digest
+        assert "private" not in digest.lower()
         message = next(row.message for row in rows if row.key.startswith("match:"))
         assert "https://jobs.smartrecruiters.com/Coface/42" in message
         assert "Docker" in message and "1 matching verified skills" in message

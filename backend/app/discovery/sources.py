@@ -12,7 +12,7 @@ import httpx
 from bs4 import BeautifulSoup
 from jobspy.hellowork import HelloWork
 from jobspy.model import JobPost, JobType, Location, Scraper, ScraperInput
-from app.discovery.rules import Config, allowed
+from app.discovery.rules import LEVER_BOARDS, SMART_TENANTS, Config, allowed
 
 
 class SourceError(Exception):
@@ -169,8 +169,6 @@ class SmartRecruiters(PublicBoard):
         return jobs
 
 
-SMART_TENANTS = {"devoteam": "Devoteam", "alten": "ALTEN", "inetum": "Inetum2", "sqli": "SQLI1", "coface": "Coface"}
-
 
 class Nuitee(PublicBoard):
     def scrape(self, scraper_input):
@@ -193,11 +191,17 @@ class Nuitee(PublicBoard):
         ]
 
 
-class Scaleway(PublicBoard):
+class Lever(PublicBoard):
+    def __init__(self, client, config, tenant):
+        super().__init__(client, config)
+        self.tenant = tenant
+
     def scrape(self, scraper_input):
-        rows = self.read(
-            "https://api.lever.co/v0/postings/scaleway", {"mode": "json", "limit": 100}
-        )
+        company, location = LEVER_BOARDS[self.tenant]
+        params = {"mode": "json", "limit": 100}
+        if location:
+            params["location"] = location
+        rows = self.read(f"https://api.lever.co/v0/postings/{self.tenant}", params)
         jobs = []
         for r in rows:
             categories = r.get("categories") or {}
@@ -215,7 +219,7 @@ class Scaleway(PublicBoard):
                 JobPost(
                     id=r["id"],
                     title=r["text"],
-                    company="Scaleway",
+                    company=company,
                     job_url=r["hostedUrl"],
                     job_url_direct=r.get("applyUrl"),
                     location=Location(
@@ -281,9 +285,10 @@ def fetch(source, cfg, client):
         raise SourceError("Source is unavailable")
     if source in SMART_TENANTS:
         board = SmartRecruiters(client, cfg, SMART_TENANTS[source])
+    elif source in LEVER_BOARDS:
+        board = Lever(client, cfg, source)
     else:
         board = {
-            "scaleway": Scaleway,
             "nuitee": Nuitee,
             "screeningpass": Screeningpass,
             "arbeitnow": Arbeitnow,

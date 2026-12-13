@@ -31,6 +31,13 @@ KEYWORDS = [
     "Stage développement applications IA",
     "AI Application Development Internship",
 ]
+SMART_TENANTS = {
+    "inetum": "Inetum2", "alten": "ALTEN", "devoteam": "Devoteam", "sqli": "SQLI1",
+    "coface": "Coface", "scalian": "Scalian", "trigo": "trigo", "talan": "Talan",
+}
+LEVER_BOARDS = {"scaleway": ("Scaleway", None), "theodo": ("Theodo", "Casablanca")}
+FIXED_FEEDS = {"nuitee", "arbeitnow", *LEVER_BOARDS}
+
 SOURCES = {
     "inetum": "Inetum · SmartRecruiters",
     "alten": "ALTEN · SmartRecruiters",
@@ -39,6 +46,10 @@ SOURCES = {
     "devoteam": "Devoteam · SmartRecruiters",
     "sqli": "SQLI · SmartRecruiters",
     "coface": "Coface · SmartRecruiters",
+    "scalian": "Scalian · SmartRecruiters",
+    "trigo": "TRIGO · SmartRecruiters",
+    "talan": "Talan · SmartRecruiters",
+    "theodo": "Theodo Maroc · Lever",
     "screeningpass": "Screeningpass · France",
     "arbeitnow": "Arbeitnow · Europe",
     "hellowork": "HelloWork · licensed JobSpy access",
@@ -173,7 +184,7 @@ def preferences(db):
     config = Config(
         keywords=terms,
         locations=places[:8],
-        sources=["inetum", "alten", "devoteam", "nuitee", "sqli", "coface", "scaleway"],
+        sources=["scalian", "trigo", "inetum", "alten", "devoteam", "nuitee", "sqli", "coface", "scaleway"],
         keyword=keyword,
         location=places[0],
         months=min(36, int(match[1])) if match else 0,
@@ -273,7 +284,7 @@ SOFTWARE = re.compile(
 )
 NON_SOFTWARE = re.compile(
     r"\b(?:comptab\w*|accounting|accountant|paie|payroll|audit financier|"
-    r"controle de gestion|finance|ressources humaines|human resources|rh|recrutement|"
+    r"controle de gestion|finance|ressources humaines|human resources|rh|recrutement|talent acquisition|agent de caserne|"
     r"business development|marketing|communication|juridique|sales|customer care|pmo)\b"
 )
 DUTIES = re.compile(

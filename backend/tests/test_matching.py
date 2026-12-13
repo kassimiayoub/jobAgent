@@ -206,3 +206,23 @@ def test_alternative_and_start_range_do_not_inflate_suitability():
     assert result["score"] < 100 and result["basis"] == "2 of 2 comparable evidence points"
     assert "Start · 2027-01 to 2027-03" in result["requirements"]
     assert "Language · English assessment" in result["unresolved_requirements"]
+
+
+def test_technical_environment_is_separate_from_standalone_required_skills():
+    from types import SimpleNamespace
+
+    from app.matching.rules import evaluate
+
+    posting = SimpleNamespace(title="Embedded software internship", location="Casablanca, Morocco", description=(
+        "Key Responsibilities\nDesign an interface.\n"
+        "Technical Environment\nGit\nPython (plus)\nConan (knowledge appreciated)\n"
+        "Candidate Profile\nFinal-year Engineering or Master’s student. Familiarity with CMake.\n"
+        "Required Skills\nGood knowledge of C++17 and Embedded Linux.\n"
+        "Soft Skills\nStrong communication.\n"
+    ))
+    result = evaluate(posting, [])
+    assert result["responsibilities"] == ["Design an interface."]
+    assert result["required_skills"] == ["Linux", "C++"]
+    assert result["preferred_skills"] == ["Python", "CMake"]
+    assert "Optional · Git" in result["requirements"]
+    assert "Education · engineering school / master" in result["requirements"]

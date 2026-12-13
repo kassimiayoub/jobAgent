@@ -131,13 +131,22 @@ def notification_events(db, cfg, cursor, now, gmail_owner, match_error, scope=No
         day = local.date() - timedelta(days=1)
         key = f"digest:{day.isoformat()}"
         if not db.scalar(select(taken(cfg.owner, key))):
+            filters = (Job.published == day, Job.priority > 0, ~Job.unavailable, Job.state != "dismissed")
             relevant, strong = db.execute(select(
                 func.count(Job.id), func.count(Job.id).filter(Job.match_score >= cfg.minimum_score),
-            ).where(Job.published == day, Job.priority > 0, ~Job.unavailable, Job.state != "dismissed")).one()
+            ).where(*filters)).one()
             if relevant:
-                result.append((key, f"Internships published {day.isoformat()}\n"
-                                     f"{relevant} relevant listings · {strong} strong matches\n"
-                                     f"Review: {LOCAL}/discovery"))
+                shortlist = db.scalars(select(Job).where(*filters).order_by(
+                    func.matches_location("Morocco", Job.location).desc(),
+                    Job.match_score.desc(), Job.priority.desc(), Job.id,
+                ).limit(3))
+                lines = [f"Internships published {day.isoformat()}",
+                         f"{relevant} relevant listings · {strong} strong matches"]
+                for job in shortlist:
+                    lines.append(opportunity(job))
+                    lines.append(public_application(job) or f"Review locally: {LOCAL}/jobs/{job.id}")
+                lines.append(f"All results: {LOCAL}/discovery")
+                result.append((key, "\n".join(lines)))
 
     if "packages" in settings:
         for status, prefix, label in (

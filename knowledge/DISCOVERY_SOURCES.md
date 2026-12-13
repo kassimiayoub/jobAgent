@@ -1,21 +1,21 @@
 # Discovery source coverage
 
-Reviewed 12 December 2026. Automatic adapters use documented public listing interfaces or access explicitly permitted by the provider. Native alerts are a separate channel. Manual import stores a pasted link and description locally without fetching the site.
+Reviewed 13 December 2026. Automatic adapters use documented public listing interfaces or access explicitly permitted by the provider. Native alerts are a separate channel. Manual import stores a pasted link and description locally without fetching the site.
 
 | Source | Available route | Evidence and limits |
 | --- | --- | --- |
 | LinkedIn | Native job alerts and manual import | The documented API posts jobs for authorized partners. LinkedIn prohibits automated scraping. No free sanctioned direct candidate search or RSS endpoint was established. [Alerts](https://www.linkedin.com/help/linkedin/answer/a511279) · [Posting API](https://learn.microsoft.com/en-us/linkedin/talent/job-postings/api/overview) · [Automated access restrictions](https://www.linkedin.com/help/linkedin/answer/a1341387) |
 | Indeed | Native job alerts and manual import | The search publisher plugin is a partner integration. Automated direct search is disabled. [Alerts](https://www.indeed.com/help/job-seekers/articles/204488890-starting-stopping-and-managing-job-alerts) · [Publisher plugin](https://docs.indeed.com/indeed-plus/publisher-js-plugin) · [Morocco terms](https://ma.indeed.com/legal?hl=en) |
 | ReKrute, Emploi.ma, Stagiaires.ma, ANAPEC | Manual import | No documented permission for a free automated candidate listing API was established. [ReKrute terms](https://www.rekrute.com/fr/conditions-utilisation.html) · [Emploi.ma terms](https://www.emploi.ma/conditions-generales-utilisation) · [Stagiaires.ma](https://www.stagiaires.ma/) · [ANAPEC government listing](https://www.emploi-public.ma/fr/administration/anpec?status=all) |
-| Inetum, ALTEN, Devoteam, SQLI, Coface | Automatic SmartRecruiters | Employer Posting API queries use fixed verified tenants. SQLI and Coface were added in this checkpoint. [Posting API](https://developers.smartrecruiters.com/docs/posting-api) · [SQLI board evidence](https://jobs.smartrecruiters.com/SQLI1/744000158292600-senior-it-talent-acquisition-) · [Coface listing](https://jobs.smartrecruiters.com/Coface/744000156352470) |
+| Inetum, ALTEN, Devoteam, SQLI, Coface, Scalian, TRIGO, Talan | Automatic SmartRecruiters | Employer Posting API queries use fixed verified tenants. The discovery-first release adds SQLI, Coface, Scalian, TRIGO and Talan. [Posting API](https://developers.smartrecruiters.com/docs/posting-api) · [SQLI board evidence](https://jobs.smartrecruiters.com/SQLI1/744000158292600-senior-it-talent-acquisition-) · [Coface listing](https://jobs.smartrecruiters.com/Coface/744000156352470) · [Talan board evidence](https://jobs.smartrecruiters.com/Talan/744000163422079-stage-supply-chain-logistique-h-f-) |
 | Nuitée | Automatic Greenhouse | Public Job Board API. The worker reads one board response per run. [API documentation](https://developers.greenhouse.io/job-board.html) |
-| Scaleway | Automatic Lever | Public postings API. The worker reads one board response per run. [API documentation](https://github.com/lever/postings-api) |
+| Scaleway, Theodo Maroc | Automatic Lever | The worker reads one public response per board per run. The Theodo query filters to Casablanca. [API documentation](https://github.com/lever/postings-api) · [Theodo Casablanca board](https://jobs.lever.co/theodo?location=Casablanca) |
 | Screeningpass, Arbeitnow | Existing automatic adapters | Bounded France and Europe results respectively. These adapters were outside the live probe below. [Screeningpass API](https://www.screeningpass.ai/en-us/guides/job-search-api-mcp/) · [Arbeitnow API](https://www.arbeitnow.com/blog/job-board-api) |
 | HelloWork | Permission-gated | The existing adapter requires licensed access. |
 | Capgemini Engineering, Sofrecom Maroc, CGI, Orange Business | Official careers pages and manual import | No authorized automated listing interface was verified for these employers. [Capgemini Morocco](https://www.capgemini.com/ma-en/careers/join-us) · [Sofrecom](https://www.sofrecom.com/jobboard/travailler-chez-sofrecom/candidat.html) · [CGI Morocco](https://www.cgi.com/maroc/fr/carrieres) · [Orange Business Morocco](https://orange.jobs/fr/fr/orange-business/maroc) |
 | Intelcia, BCP, IDEMIA | Official careers pages and manual import | No authorized automated listing interface was verified for these employers. [Intelcia](https://careers.intelcia.com/fr-ma/offres-emploi) · [BCP](https://www.groupebcp.com/fr/carri%C3%A8res) · [IDEMIA](https://careers.idemia.com/?locale=fr_FR) |
 
-Enable native LinkedIn and Indeed alerts in the respective account. JobAgent’s read-only Inbox already identifies job alerts. Open the message or listing yourself, then use **Import a job URL**. Automatic extraction into Discovery remains gated because the provider permissions for automated reuse of alert content have not been established. Gmail authorization alone does not establish that permission. The existing scheduled REST gate is preserved for 1 February 2027. The documented supported routes for applicable external agent access are Google Workspace MCP and `gwscli`. [Google Workspace user data policy](https://developers.google.com/workspace/workspace-api-user-data-developer-policy) · [Google usage and quota guidance](https://developers.google.com/workspace/guides/quota-usage-tiers)
+The owner has enabled native LinkedIn alerts. Indeed alerts are optional to set up later. JobAgent’s read-only Inbox identifies job alerts and opens the manual import form through **Import a job from this alert**. Paste the original public listing URL and description yourself. The handoff carries no message content. Automatic extraction into Discovery remains gated because the provider permissions for automated reuse of alert content have not been established. Gmail authorization alone does not establish that permission. The existing scheduled REST gate is preserved for 1 February 2027. The documented supported routes for applicable external agent access are Google Workspace MCP and `gwscli`. [Google Workspace user data policy](https://developers.google.com/workspace/workspace-api-user-data-developer-policy) · [Google usage and quota guidance](https://developers.google.com/workspace/guides/quota-usage-tiers)
 
 ## Live evidence
 
@@ -30,3 +30,16 @@ JobAgent’s protected search API and the worker ran against public boards with 
 | Scaleway · internship / France | 36 | 0 | 33 contract mismatches and three unrelated internships. |
 
 The Coface analysis extracted three responsibilities and preferred Python, Docker, Kubernetes and SQL. The role remained stale under the normal 30-day policy. The query budget and result limits bound coverage. A zero-result response does not establish the absence of internships across a board.
+
+
+### Follow-up Morocco probe
+
+On 13 December, a disposable workspace searched with the normal 30-day limit. Scalian returned five rows and stored two software internships. TRIGO returned five, stored one relevant internship and two postings for relevance review, and excluded two unrelated roles. Talan returned zero and Theodo’s Casablanca board returned six listings without an internship match in this run.
+
+| Relevant opportunity | Published | Employer listing |
+| --- | --- | --- |
+| Scalian embedded software PFE · Casablanca | 8 December 2026 | [Public posting](https://jobs.smartrecruiters.com/Scalian/744000165959126) |
+| Scalian AI and compliance automation PFE · Casablanca | 8 December 2026 | [Public posting](https://jobs.smartrecruiters.com/Scalian/744000165961229) |
+| TRIGO AI Engineer PFE · Tangier | 27 November 2026 | [Public posting](https://jobs.smartrecruiters.com/trigo/744000164003059) |
+
+All three were observed in their provider feeds and analyzed locally. The Scalian automation posting names Python, LLMs and Jira under required skills. The embedded posting’s candidate profile names C++ and Linux, and the technical environment calls Python a plus. TRIGO describes AI engineering responsibilities and a final-year engineering profile without naming mandatory technologies. The remaining priority employers stay available for manual import through the official career pages above.

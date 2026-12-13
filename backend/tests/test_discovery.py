@@ -494,3 +494,20 @@ def test_equivalent_smartrecruiters_keywords_share_one_request(client):
     assert run["status"] == "completed" and len(run["reports"]) == 2
     assert queries == [("coface", "stage", "Morocco")]
     assert sum(report["added"] for report in run["reports"]) == 1
+
+
+def test_theodo_uses_documented_casablanca_board_query():
+    def upstream(request):
+        assert request.url.host == "api.lever.co"
+        assert request.url.path == "/v0/postings/theodo"
+        assert request.url.params["location"] == "Casablanca"
+        return httpx.Response(200, json=[{
+            "id": "synthetic", "text": "Software Intern", "country": "MA",
+            "categories": {"location": "Casablanca", "commitment": "Internship"},
+            "hostedUrl": "https://jobs.lever.co/theodo/example", "description": "<p>Python</p>",
+        }])
+
+    cfg = Config(keyword="stage", location="Morocco", days=0, sources=["theodo"])
+    with httpx.Client(transport=httpx.MockTransport(upstream)) as transport:
+        fields = normalize(fetch("theodo", cfg, transport)[0], cfg, ["Python"])
+    assert fields["company"] == "Theodo" and fields["skills"] == ["Python"]

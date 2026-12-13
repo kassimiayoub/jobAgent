@@ -68,9 +68,9 @@ Unlock **My profile**, then open **Internship discovery**. Enter one keyword and
 
 | Automated source | Scope |
 |---|---|
-| ALTEN, Inetum, Devoteam, SQLI and Coface via SmartRecruiters | Employer boards with country or city filters, including Morocco and France. [Posting API](https://developers.smartrecruiters.com/docs/posting-api) |
+| ALTEN, Inetum, Devoteam, SQLI, Coface, Scalian, TRIGO and Talan via SmartRecruiters | Employer boards with country or city filters, including Morocco and France. [Posting API](https://developers.smartrecruiters.com/docs/posting-api) |
 | Nuitée via Greenhouse | Employer board that includes Moroccan roles when listed. [Job Board API](https://docs.greenhouse.io/job-board.html) |
-| Scaleway via Lever | Employer board for France and roles explicitly tagged as remote. [Postings API](https://github.com/lever/postings-api) |
+| Scaleway and Theodo Maroc via Lever | Scaleway covers France and roles explicitly tagged as remote. Theodo Maroc is scoped to Casablanca. [Postings API](https://github.com/lever/postings-api) |
 | Screeningpass | French internship and apprenticeship search, subject to anonymous quotas. [Service documentation](https://www.screeningpass.ai/en-us/guides/job-search-api-mcp/) |
 | Arbeitnow | First page of its European feed. [Public feed documentation](https://www.arbeitnow.com/blog/job-board-api) |
 | HelloWork | Optional JobSpy parser. Enable `JOBAGENT_HELLOWORK_LICENSED` only with permission covering automated access. Cards may omit descriptions. |
@@ -210,7 +210,7 @@ The scheduler searches, filters, deduplicates and scores results. Analysis leave
 
 Open **Applications** to track an internship. After submitting with your own documents, choose **Record external submission** and confirm. Existing generated packages use their version-bound approval workflow. Generate documents manually in **CV Studio** when useful.
 
-Telegram uses the existing owner-only bot allowlist. Enable new internship alerts, strong match alerts or the optional daily count of relevant listings published the previous day. The bot can include a public employer application link and summarized overlap with the posting. Gmail remains read-only. Automatic alert extraction stays gated pending provider and Google API authorization.
+Telegram uses the existing owner-only bot allowlist. Enable new internship alerts, strong match alerts or the optional previous-day digest with up to three opportunities and public application links when available. The bot can include a public employer application link and summarized overlap with the posting. Gmail remains read-only. Automatic alert extraction stays gated pending provider and Google API authorization.
 
 ## Fedora production service
 
@@ -237,6 +237,19 @@ Closing the browser leaves the service running. During suspend or power-off, sch
 
 For an update, stop JobAgent and create a backup before changing the checkout. After selecting the new revision, run `./scripts/jobagent update` and start the service if it was stopped before updating. A failed update leaves a previously running service stopped. Updates fetch locked dependencies as needed and never pull or switch Git revisions. Uninstall preserves the checkout and workspace. To move the checkout, uninstall the old unit first, move the project and rerun setup.
 
+To deploy this discovery checkpoint on an existing Fedora installation, run these commands from the project root after selecting the verified commit. The update builds the frontend and applies the migration under the workspace lock.
+
+```sh
+./scripts/jobagent stop
+./scripts/jobagent backup create
+./scripts/jobagent update
+./scripts/jobagent start
+./scripts/jobagent status
+```
+
+Open **Internship discovery** to add Scalian and TRIGO to existing saved searches. Fresh search defaults include them. Talan and Theodo Maroc are available to opt in. Keep the 30-day filter for routine searches and confirm saved schedules in **AI Agent**.
+
+
 If port 8000 is occupied, stop the development server or identify the listener with `ss -ltnp 'sport = :8000'`. JobAgent leaves existing listeners alone. After fixing repeated startup failures, run `systemctl --user reset-failed jobagent.service` and start again. If the user bus is unavailable, run management commands from a logged-in Fedora session. If Ollama is unavailable, the scheduler can still use deterministic matching. Set `JOBAGENT_MATCH_PROVIDER=rules` in `.env` for rules-only operation or use the existing Ollama service with `JOBAGENT_MATCH_MODEL=qwen3:0.6b`. Restart JobAgent after changing the environment.
 
 Owner setup remains required for [Gmail OAuth](#gmail-setup-and-recruiter-communication), [Google Calendar OAuth](#google-calendar-setup), and [Telegram](#telegram-bot-setup). Then choose [execution modes and schedules](#autonomous-discovery-and-manual-tracking) in AI Agent. Fresh workspaces start with automation disabled.
@@ -260,7 +273,7 @@ The workspace backup excludes `profile.key`, Google client files and tokens unde
 
 ### LinkedIn, Indeed and Moroccan listings
 
-Use **Import a job URL** for LinkedIn or Indeed results from your browser or email alerts. Paste the description and enter the publication date when the source shows one. JobAgent recognizes direct LinkedIn listing IDs and Indeed job keys. Reimport the link with a description to complete an empty lead. Incomplete leads stay outside scheduled matching. Importing a URL makes no request to the website.
+Use **Import a job URL** for LinkedIn or Indeed results from your browser or email alerts. A classified alert in the read-only Inbox opens the form through **Import a job from this alert**. Paste the description and enter the publication date when the source shows one. JobAgent recognizes direct LinkedIn listing IDs and Indeed job keys. Reimport the link with a description to complete an empty lead. Incomplete leads stay outside scheduled matching. Importing a URL makes no request to the website.
 
 LinkedIn's posting API is for approved partners and posting jobs. Indeed's search plugin requires partner access and HTTPS. JobAgent uses the free manual handoff from native email alerts for these providers. Automatic Gmail alert ingestion remains pending confirmation of the applicable platform and Google Workspace access terms. [LinkedIn posting API](https://learn.microsoft.com/en-us/linkedin/talent/job-postings/api/overview) · [LinkedIn alerts](https://www.linkedin.com/help/linkedin/answer/a508396) · [Indeed search plugin](https://docs.indeed.com/indeed-plus/publisher-js-plugin) · [Indeed alerts](https://www.indeed.com/help/job-seekers/articles/204488890-starting-stopping-and-managing-job-alerts)
 

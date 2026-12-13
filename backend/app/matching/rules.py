@@ -4,19 +4,20 @@ import re
 
 from app.discovery.rules import destination_list, fold, location_matches, word
 
-VERSION = "matching-v4"
+VERSION = "matching-v5"
 TECH = ("Python Django FastAPI Flask Java JavaScript TypeScript React Vue Angular SQL PostgreSQL MySQL "
         "Docker Kubernetes Linux Git GitLab Jenkins Terraform AWS Azure Go Rust PHP Laravel Spring Kotlin "
-        "C++ C# C R HTML CSS ServiceNow Node.js Ruby PowerShell Bash .NET").split()
+        "C++ C# C R HTML CSS ServiceNow Node.js Ruby PowerShell Bash .NET Jira CMake GoogleTest GMock UART MCP LLM").split() + ["Power Automate"]
 REQUIRED = re.compile(r"\b(required|must|essential|requirements|exige\w*|obligatoire\w*|requis\w*|indispensable\w*)\b")
-PREFERRED = re.compile(r"\b(preferred|nice.to.have|a plus|souhait\w*|apprecie\w*|idealement|atout\w*|bonus)\b")
-CANDIDATE = re.compile(r"\b(knowledge|experience|proficiency|familiar|proficient|maitris\w*|connaissance\w*|competence\w*|bases)\b")
+PREFERRED = re.compile(r"\b(preferred|nice.to.have|a plus|souhait\w*|apprecie\w*|appreciated|idealement|atout\w*|bonus)\b|\(\s*plus\s*\)")
+CANDIDATE = re.compile(r"\b(knowledge|experience|proficiency|familiar(?:ity)?|proficient|maitris\w*|connaissance\w*|competence\w*|bases)\b")
 HEADINGS = (
-    ("background", r"présentation de l[’']équipe|pourquoi nous rejoindre|à propos de nous|about (?:us|the company)|who we are|our (?:company|partners|benefits)|company (?:overview|background)|additional information|informations complementaires|technological partners|nos partenaires|comment se déroule le processus de recrutement"),
-    ("duties", r"vos missions|missions|responsibilities|what you(?:’|')ll do|what you will do"),
-    ("profile", r"vos atouts pour nous rejoindre|profil (?:recherché|souhaité)|your profile|qualifications|what you bring"),
-    ("required", r"(?:required skills|requirements|required|compétences requises|prérequis)(?=\s*:)"),
-    ("preferred", r"(?:preferred skills|preferred|nice.to.have|atouts)(?=\s*:)"),
+    ("background", r"présentation de l[’']équipe|pourquoi nous rejoindre|à propos de nous|about (?:us|the company)|who we are|our (?:company|partners|benefits)|company (?:overview|background)|additional information|informations complémentaires|what you will gain|soft skills|technological partners|nos partenaires|comment se déroule le processus de recrutement"),
+    ("duties", r"vos missions|missions|(?:key )?responsibilities|domaines d[’']intervention|what you(?:’|')ll do|what you will do"),
+    ("profile", r"vos atouts pour nous rejoindre|profil (?:recherché|souhaité)|your profile|candidate profile|qualifications|what you bring"),
+    ("environment", r"technical environment|environnement technique"),
+    ("required", r"(?:required skills|requirements|required|compétences requises|prérequis)(?=[ \t]*(?:[:\r\n]|$))"),
+    ("preferred", r"(?:preferred skills|preferred|nice.to.have|atouts)(?=[ \t]*(?:[:\r\n]|$))"),
 )
 SECTION = re.compile(
     "|".join(rf"(?P<{kind}>(?<!\w)(?:{pattern})(?!\w))" for kind, pattern in HEADINGS),
@@ -34,11 +35,11 @@ TOPICS = {
     "Automation": r"\b(automation|automatisation|workflow\w*|automatis\w*|ci/cd|pipeline\w*)\b",
 }
 EDUCATION = {
-    "engineering school": r"ecole[s]? d.ingenieur[s]?|engineering school|engineering degree|diplome d.ingenieur",
+    "engineering school": r"ecole[s]? d.ingenieur[s]?|engineering school|engineering degree|engineering student|engineering or master[’']s student|cycle ingenieur|diplome d.ingenieur",
     "business school": r"ecole[s]? de commerce|, de commerce|business school",
     "university": r"universit\w*|college|faculte|faculty",
     "career change": r"reconversion professionnell\w*|career chang\w*",
-    "master": r"\bmaster\b|bac\s*\+\s*5",
+    "master": r"\bmaster(?:[’']s)?\b|bac\s*\+\s*5",
     "bachelor": r"\bbachelor\b|\blicence\b|bac\s*\+\s*3",
 }
 LANGUAGES = {"English": r"english|anglais", "French": r"french|francais", "Arabic": r"arabic|arabe"}
@@ -68,6 +69,10 @@ def excerpts(description):
 
 
 def technology(term, raw, text):
+    if term == "c++":
+        return bool(re.search(r"(?<![\w+])c\+\+(?:\d{2})?(?![\w+])", text))
+    if term == "llm":
+        return bool(re.search(r"\b(?:llms?|large language models?)\b", text))
     if term in {"c", "r", "go"}:
         name = term.upper() if len(term) == 1 else "Go"
         if term == "go" and word("golang", text):
