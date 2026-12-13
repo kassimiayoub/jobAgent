@@ -18,7 +18,7 @@ from app.documents.api import read_document, filename, metadata, recruiter_filen
 from app.documents.models import Document
 from app.documents.content import email_parts
 from app.profile.store import verified_entries
-from app.gmail.classify import CATEGORIES, inspect_message, reply_draft
+from app.gmail.classify import BROADCAST, CATEGORIES, broadcast_category, inspect_message, reply_draft
 from app.gmail.models import Mailbox, Message, Outgoing
 
 router = APIRouter(prefix="/api/profile/gmail", tags=["Gmail"])
@@ -204,6 +204,13 @@ def sync(request: Request):
         state.gmail_ops.release()
 
 
+def legacy_broadcast(message):
+    if message.category not in {"interview", "job_alert"}:
+        return None
+    category = broadcast_category(message.sender, message.subject, message.excerpt, {})
+    return category if category and category != message.category else None
+
+
 @router.get("/messages")
 def messages(request: Request, before: int | None = None):
     stmt = (
@@ -229,7 +236,7 @@ def messages(request: Request, before: int | None = None):
                     "application_id",
                     "facts",
                 )
-            }
+            } | {"suggested_broadcast_category": legacy_broadcast(m)}
             for m in db.scalars(stmt)
         ]
 
@@ -237,6 +244,18 @@ def messages(request: Request, before: int | None = None):
 class Review(BaseModel):
     category: str
     application_id: int | None = None
+
+
+@router.post("/messages/{key}/apply-broadcast-category")
+def apply_broadcast_category(key: int, request: Request):
+    with write(request.app.state.engine) as db:
+        message = owned(db, Message, key, account(request))
+        if not (category := legacy_broadcast(message)):
+            raise HTTPException(409, "No current broadcast classification to apply.")
+        message.category, message.confirmed, message.application_id = category, True, None
+        message.facts = {key: value for key, value in message.facts.items()
+                         if key not in {"company", "position", "schedule"}}
+    return {"category": category}
 
 
 @router.post("/messages/{key}/review")
@@ -272,10 +291,10 @@ async def suggest(key: int, request: Request):
         m = owned(db, Message, key, account(request))
         evidence = [m.subject[:160], m.excerpt[:600]]
         category = m.category
-        if category in {"job_alert", "newsletter", "unrelated"}:
+        if category in (BROADCAST | {"unrelated"}):
             raise HTTPException(422, "Choose a recruitment conversation.")
     candidates = (
-        [item for item in CATEGORIES if item not in {"job_alert", "newsletter", "uncertain", "unrelated"}]
+        [item for item in CATEGORIES if item not in (BROADCAST | {"uncertain", "unrelated"})]
         if category == "uncertain"
         else [
             "Thank you for your message. I will review the details and follow up.",
@@ -343,7 +362,7 @@ def material(db, owner, content, request):
             reference = original.facts.get("reference")
         if reference:
             thread = original.thread
-        if original.category in {"unrelated", "newsletter", "job_alert"} or original.application_id != content.application_id:
+        if original.category in (BROADCAST | {"unrelated"}) or original.application_id != content.application_id:
             raise HTTPException(409, "Review the message association before replying.")
     manifest = []
     kinds = set()
@@ -400,7 +419,7 @@ def compose(
     with Session(request.app.state.engine) as db:
         m = owned(db, Message, message_id, owner) if message_id else None
         if m:
-            if m.category in {"job_alert", "newsletter", "unrelated"}:
+            if m.category in (BROADCAST | {"unrelated"}):
                 raise HTTPException(422, "Choose a recruitment conversation.")
             application_id = m.application_id
         app = db.get(Application, application_id) if application_id else None
@@ -531,7 +550,7 @@ def stats(request: Request):
                 select(func.count(Message.id)).where(
                     Message.account == owner,
                     Message.confirmed.is_(True),
-                    Message.category.not_in(["confirmation", "uncertain", "unrelated", "newsletter", "job_alert"]),
+                    Message.category.not_in(BROADCAST | {"confirmation", "uncertain", "unrelated"}),
                 )
             )
             if owner

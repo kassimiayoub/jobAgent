@@ -80,3 +80,10 @@ Phase 10 Fedora production deployment is complete. The owner subsequently config
 | #22 TRIGO generic PFE and #24 Qualité Système | 67 each | Unscored | Education, timing or location alone cannot establish software fit. Both remain available for owner review. |
 
 Previous scores come from the owner’s observations and were reproduced using the prior rules on a read-only snapshot. Detailed results include excerpts and criterion-level evidence. The revised scoring distinguishes an absence of profile evidence from proven incompatibility. Nothing was written to the live database.
+
+### Alert and notification checkpoint
+
+- Local reclassification identified both legacy LinkedIn career-advice messages as newsletters and all five LinkedIn alert setup messages as confirmations. The protected Inbox suggests the correction and applies it only on request, retaining the message. Calendar and Telegram disregard recognized broadcasts as invitations. No live mailbox content was changed during development.
+- Telegram retains potential-opportunity alerts when evidence is sparse. Strong-match notifications require current analysis and no recognized mandatory skill gap. Notifications distinguish gaps and unconfirmed eligibility and keep the safe public application link.
+- Automatic LinkedIn and Indeed listing search and email-to-listing ingestion remain gated. Native alerts and explicit URL/description import are the supported flow.
+- Verification passed 119 backend and 17 frontend tests, ESLint, strict TypeScript, the production build and an isolated Alembic schema check. The existing Starlette TestClient deprecation warning remains. The service stayed stopped and the live database was read only. No model was added.

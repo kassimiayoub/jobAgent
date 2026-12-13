@@ -224,3 +224,31 @@ def test_manual_follow_up_requires_recorded_submission(client, monkeypatch):
         db.get(Application,key).submitted = datetime.now(UTC)
     draft = client.get(route+"&mode=follow_up").raise_for_status().json()
     assert "Frontend internship" in draft["body"] and not draft["attachments"] and not draft["recipients"]
+
+
+def test_legacy_broadcast_correction_requires_owner_action_and_preserves_content(client, monkeypatch):
+    from sqlalchemy.orm import Session
+    from app.gmail.models import Message
+
+    monkeypatch.setattr(client.app.state.gmail, "status", lambda: {"account": "owner@example.test"})
+    examples = [
+        ("interview", "Pourquoi le mail de remerciement compte après un entretien", "newsletter"),
+        ("job_alert", "Votre alerte Emploi pour Stage DevOps a été créée", "alert_confirmation"),
+        ("interview", "Interview invitation", None),
+    ]
+    with Session(client.app.state.engine) as db, db.begin():
+        for index, (category, subject, _) in enumerate(examples):
+            db.add(Message(account="owner@example.test", remote=str(index), thread=str(index),
+                           sender="LinkedIn <alerts@linkedin.com>", subject=subject, excerpt="Stored excerpt",
+                           category=category, received=100, confirmed=False, facts={}))
+    rows = {row["subject"]: row for row in client.get(G + "/messages").raise_for_status().json()}
+    for category, subject, suggestion in examples:
+        row = rows[subject]
+        assert row["category"] == category and row["suggested_broadcast_category"] == suggestion
+        result = client.post(G + f"/messages/{row['id']}/apply-broadcast-category", json={})
+        if suggestion:
+            assert result.raise_for_status().json()["category"] == suggestion
+        else:
+            assert result.status_code == 409
+    updated = client.get(G + "/messages").raise_for_status().json()
+    assert len(updated) == 3 and all(row["excerpt"] == "Stored excerpt" for row in updated)

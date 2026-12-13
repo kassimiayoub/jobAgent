@@ -11,6 +11,7 @@ from app.calendar.models import Interview
 from app.database import Activity
 from app.discovery.models import Job
 from app.gmail.models import Message
+from app.matching.rules import VERSION
 from app.telegram.models import Delivery, TelegramCursor
 from app.telegram.transport import Bot, BotError
 from app.telegram.worker import TelegramWorker
@@ -109,6 +110,7 @@ def test_notification_summaries_and_deduplication(client, configured, monkeypatc
     app = client.post(APPLICATIONS,json={"job_id":role}).json()["id"]
     with write(worker.engine) as db:
         db.get(Job,role).match_score = 92
+        db.get(Job,role).analysis = {"version": VERSION, "required_gaps": []}
         application = db.get(Application,app)
         application.status = "awaiting_approval"
         for category in ("response","interview","technical_test"):
@@ -183,7 +185,9 @@ def test_daily_summary_and_public_application_link(client, configured):
     from zoneinfo import ZoneInfo
 
     worker, _ = configured
-    cfg = replace(worker.config(), notifications=("high_match", "daily_summary"))
+    cfg = replace(worker.config(), notifications=("jobs", "high_match", "daily_summary"))
+    with write(worker.engine) as db:
+        worker.cursor(db, cfg.owner)
     key = job(client, "Backend internship")
     with write(worker.engine) as db:
         listing = db.get(Job, key)
@@ -191,7 +195,7 @@ def test_daily_summary_and_public_application_link(client, configured):
         listing.published = datetime.now(ZoneInfo("Africa/Casablanca")).date() - timedelta(days=1)
         listing.url = "https://jobs.smartrecruiters.com/Coface/42?tracking=private"
         listing.match_score = 92
-        listing.analysis = {"matching": ["Private verified evidence"], "required_skills": ["Docker"], "required_gaps": ["Docker"]}
+        listing.analysis = {"version": VERSION, "matching": ["Private verified evidence"], "required_skills": ["Docker"], "required_gaps": ["Docker"]}
     worker.collect(cfg)
     worker.collect(cfg)
     with Session(worker.engine) as db:
@@ -200,7 +204,8 @@ def test_daily_summary_and_public_application_link(client, configured):
         digest, = [row.message for row in rows if row.key.startswith("digest:")]
         assert "Backend internship" in digest and "https://jobs.smartrecruiters.com/Coface/42" in digest
         assert "private" not in digest.lower()
-        message = next(row.message for row in rows if row.key.startswith("match:"))
+        assert not any(row.key.startswith("match:") for row in rows)
+        message = next(row.message for row in rows if row.key.startswith("job:"))
         assert "https://jobs.smartrecruiters.com/Coface/42" in message
         assert "Docker" in message and "1 matching verified skills" in message
         assert "private" not in message.lower()

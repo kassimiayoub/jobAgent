@@ -13,9 +13,14 @@ RULES = {
     "confirmation": r"application (?:received|confirmation)|received your application|candidature .*recue|reception de votre candidature",
     "response": r"your application|votre candidature|recruiter|recruteur",
 }
-CATEGORIES = [*RULES, "job_alert", "newsletter", "uncertain", "unrelated"]
+BROADCAST = {"job_alert", "alert_confirmation", "newsletter"}
+CATEGORIES = [*RULES, "job_alert", "alert_confirmation", "newsletter", "uncertain", "unrelated"]
 ALERT = re.compile(r"\b(job alerts?|new jobs?|jobs matching|alerte[s]? emploi|nouvelles? offres?)\b")
-NEWS = re.compile(r"\b(newsletter|career advice|interview tips|interview questions|conseils? (?:carriere|pour|d.entretien)|preparer (?:un|votre) entretien)\b")
+ALERT_SETUP = re.compile(
+    r"\b(?:a ete creee?|cree avec succes|est active|a ete activee?|alert (?:has been )?(?:created|activated)|"
+    r"(?:created|activated) (?:a |your )?job alert|confirm (?:your )?job alert)\b"
+)
+NEWS = re.compile(r"\b(newsletter|career advice|interview tips|interview questions|conseils? (?:carriere|pour|d.entretien)|preparer (?:un|votre) entretien|mail de remerciement|thank.you email (?:after|following))\b")
 INTERVIEW_INTENT = re.compile(
     r"\b(invite|invitation|invitons|convoqu\w*|schedule|scheduled|planifi\w*|propos\w*|"
     r"availability|available|disponib\w*|confirm\w*|pour votre candidature)\b"
@@ -28,6 +33,8 @@ def broadcast_category(sender, subject, excerpt, headers):
                    for host in ("linkedin.com", "indeed.com", "indeed.fr"))
     headline = fold(subject)
     if provider and ALERT.search(headline):
+        if ALERT_SETUP.search(headline):
+            return "alert_confirmation"
         return "job_alert"
     recruiting = re.search(r"\b(?:career|carriere|interview|entretien|job|emploi|recrutement)\b", headline)
     if ((provider or recruiting) and NEWS.search(headline)) or ((provider or headers.get("list-unsubscribe")) and NEWS.search(fold(excerpt))):

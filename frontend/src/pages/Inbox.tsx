@@ -16,6 +16,7 @@ type Status = {
 type Mail = {
   id: number
   category: string
+  suggested_broadcast_category?: string | null
   confirmed: boolean
   application_id: number | null
   sender: string
@@ -46,6 +47,7 @@ type Preview = DraftRef & {
 const categories = [
   "confirmation",
   "job_alert",
+  "alert_confirmation",
   "newsletter",
   "response",
   "interview",
@@ -186,6 +188,14 @@ function Details({ mail, onReply }: { mail: Mail; onReply: (m: Mail, reply?: str
     mutationFn: () => gmail("/messages/" + mail.id + "/review", { category, application_id: app }),
     onSuccess: () => cache.invalidateQueries({ queryKey: ["gmail"] }),
   })
+  const correctBroadcast = useMutation({
+    mutationFn: () => gmail<{ category: string }>("/messages/" + mail.id + "/apply-broadcast-category", {}),
+    onSuccess: (data) => {
+      choose(data.category)
+      associate(null)
+      return cache.invalidateQueries({ queryKey: ["gmail"] })
+    },
+  })
   const suggest = useMutation({
     mutationFn: () =>
       gmail<{ kind: string; suggestion: string; source: string }>(
@@ -204,7 +214,12 @@ function Details({ mail, onReply }: { mail: Mail; onReply: (m: Mail, reply?: str
         {mail.sender} · {new Date(mail.received).toLocaleString()}
       </p>
       <p>{mail.excerpt}</p>
-      {mail.category === "job_alert" && (
+      {mail.suggested_broadcast_category && <p>
+        Suggested correction · {mail.suggested_broadcast_category.replaceAll("_", " ")}{" "}
+        <button disabled={correctBroadcast.isPending} onClick={() => correctBroadcast.mutate()}>Apply classification correction</button>
+      </p>}
+      {correctBroadcast.error && <ErrorLine error={correctBroadcast.error} />}
+      {mail.category === "job_alert" && !mail.suggested_broadcast_category && (
         <p><Link to="/discovery?import=alert">Import a job from this alert</Link>. Open the original posting yourself and paste its public URL and description.</p>
       )}
       {Object.entries(mail.facts)
@@ -228,10 +243,10 @@ function Details({ mail, onReply }: { mail: Mail; onReply: (m: Mail, reply?: str
         <button onClick={() => review.mutate()} disabled={review.isPending}>
           Confirm classification and association
         </button>
-        <button disabled={suggest.isPending} onClick={() => suggest.mutate()}>
+        {!mail.suggested_broadcast_category && !["job_alert", "alert_confirmation", "newsletter"].includes(mail.category) && <button disabled={suggest.isPending} onClick={() => suggest.mutate()}>
           Suggest with local model
-        </button>
-        {mail.category !== "job_alert" && <button onClick={() => onReply(mail)}>Prepare reply</button>}
+        </button>}
+        {!mail.suggested_broadcast_category && !["job_alert", "alert_confirmation", "newsletter"].includes(mail.category) && <button onClick={() => onReply(mail)}>Prepare reply</button>}
         {mail.application_id && (
           <Link to={"/applications/" + mail.application_id}>Review application status</Link>
         )}

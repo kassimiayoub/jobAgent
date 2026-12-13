@@ -13,6 +13,8 @@ from app.database import Activity
 from app.discovery.models import Job
 from app.discovery.rules import freshness, safe_url
 from app.gmail.models import Mailbox, Message
+from app.gmail.classify import BROADCAST, broadcast_category
+from app.matching.rules import VERSION
 from app.telegram.models import Delivery
 
 LOCAL = "http://127.0.0.1:" + ("8000" if os.getenv("JOBAGENT_PRODUCTION") == "1" else "5173")
@@ -42,7 +44,7 @@ def clean(value, limit=100):
 
 def opportunity(job):
     values = [clean(job.company), clean(job.title, 140), clean(job.location), clean(job.source)]
-    if job.match_score is not None:
+    if job.analysis_version == VERSION and job.match_score is not None:
         values.append(f"Match {job.match_score}/100")
     return " · ".join(filter(None, values))
 
@@ -57,13 +59,16 @@ def public_application(job):
 
 
 def analysis_hint(job):
-    analysis = job.analysis or {}
+    analysis = job.analysis if job.analysis_version == VERSION else {}
+    if not analysis:
+        return "Potential opportunity · analysis pending or needs refresh"
     matches = len(analysis.get("matching", []))
     gaps = len(analysis.get("required_gaps", []))
     posted = set(analysis.get("required_skills", []))
     review = [clean(label, 60) for label in analysis.get("required_gaps", []) if label in posted][:3]
     counts = f"{matches} matching verified skills · {gaps} mandatory skills to check"
-    return counts + (" · Review posting requirements: " + ", ".join(review) if review else "") if analysis else ""
+    return (counts + (" · Review posting requirements: " + ", ".join(review) if review else "")
+            + " · " + clean(analysis.get("eligibility", "Eligibility needs confirmation")))
 
 
 def job_notification(label, job):
@@ -114,17 +119,18 @@ def notification_events(db, cfg, cursor, now, gmail_owner, match_error, scope=No
     for job in jobs:
         scans["jobs"] = job.id
         if "jobs" in settings and job.priority > 0 and job.state != "dismissed" and not job.unavailable and freshness(job.published) != "stale":
-            result.append((f"job:{job.id}", job_notification("New relevant internship", job)))
+            result.append((f"job:{job.id}", job_notification("New relevant internship · potential opportunity", job)))
 
     if "high_match" in settings:
         key = literal("match:") + cast(Job.id, String)
         jobs = db.scalars(select(Job).where(
             Job.priority > 0, Job.state != "dismissed", ~Job.unavailable, Job.match_score >= cfg.minimum_score,
+            Job.analysis_version == VERSION, func.coalesce(func.json_array_length(Job.analysis["required_gaps"]), 0) == 0,
             ~taken(cfg.owner, key),
         ).order_by(Job.last_seen.desc(), Job.id).limit(12))
         for job in jobs:
             if freshness(job.published) != "stale":
-                result.append((f"match:{job.id}", job_notification("High-match internship", job)))
+                result.append((f"match:{job.id}", job_notification("High-match internship · strong evidence", job)))
 
     if "daily_summary" in settings:
         local = datetime.fromtimestamp(now, ZoneInfo("Africa/Casablanca"))
@@ -133,7 +139,8 @@ def notification_events(db, cfg, cursor, now, gmail_owner, match_error, scope=No
         if not db.scalar(select(taken(cfg.owner, key))):
             filters = (Job.published == day, Job.priority > 0, ~Job.unavailable, Job.state != "dismissed")
             relevant, strong = db.execute(select(
-                func.count(Job.id), func.count(Job.id).filter(Job.match_score >= cfg.minimum_score),
+                func.count(Job.id), func.count(Job.id).filter(Job.match_score >= cfg.minimum_score, Job.analysis_version == VERSION,
+                                          func.coalesce(func.json_array_length(Job.analysis["required_gaps"]), 0) == 0),
             ).where(*filters)).one()
             if relevant:
                 shortlist = db.scalars(select(Job).where(*filters).order_by(
@@ -171,6 +178,8 @@ def notification_events(db, cfg, cursor, now, gmail_owner, match_error, scope=No
     for message, job in messages:
         scans["mail"] = message.id
         if not gmail_owner or message.account != gmail_owner:
+            continue
+        if (message.category in BROADCAST or broadcast_category(message.sender, message.subject, message.excerpt, {})):
             continue
         if message.category in ("interview", "technical_test"):
             if "invitations" not in settings:
