@@ -20,7 +20,7 @@ export async function agentStatus(): Promise<AgentData> {
   return (await profileRequest("/agent")).json()
 }
 const labels:Record<string,string> = {
-  workflow:"Complete workflow", discovery:"Internship discovery", analysis:"Opportunity analysis",
+  workflow:"Discovery workflow", discovery:"Internship discovery", analysis:"Opportunity analysis",
   preparation:"Package preparation", gmail:"Gmail synchronization", calendar:"Calendar synchronization",
   reminders:"Interview and deadline reminders", notifications:"Telegram notifications",
 }
@@ -61,28 +61,26 @@ export function AgentControl(){
         {data.state!=="disabled"&&<button disabled={pending} onClick={()=>post("control/disable")}>Disable</button>}
         {active&&<button disabled={pending} onClick={()=>post("control/cancel")}>Cancel current run</button>}
       </div>
-      <label>Task to run<select value={task} onChange={e=>setTask(e.target.value)}>{Object.entries(labels).filter(([key])=>key==="workflow"||(data.policy.enabled_tasks.includes(key)&&!(key==="preparation"&&data.policy.mode==="assisted"))).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>
+      <label>Task to run<select value={task} onChange={e=>setTask(e.target.value)}>{Object.entries(labels).filter(([key])=>key==="workflow"||(data.policy.enabled_tasks.includes(key))).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>
       <div className="actions"><button disabled={pending||!!active||data.state!=="enabled"||!!draft} onClick={()=>post("run",{task})}>Run now</button>
       <button disabled={pending||!!active||data.state==="paused"||!!draft} onClick={()=>post("run",{task,dry:true})}>Preview dry run</button></div>
       <p role="status">{message}</p>
       <p>{data.totals.discovered} discovered · {data.totals.analyzed} analyzed · {data.totals.prepared} prepared · <Link to="/applications">{data.pending} packages for review</Link></p>
       <p>JobAgent prepares materials. You apply and send every recruitment email.</p>
       <p><Link to="/inbox">{data.review.mail} messages for review</Link> · <Link to="/interviews">{data.review.calendar} local calendar changes</Link></p>
-      {data.suggestions.length>0&&<><h3>Suggested for preparation</h3><ul>{data.suggestions.map(j=><li key={j.id}><Link to={"/jobs/"+j.id}>{j.title} · {j.score}/100</Link></li>)}</ul></>}
+      {data.suggestions.length>0&&<><h3>Strong opportunities</h3><ul>{data.suggestions.map(j=><li key={j.id}><Link to={"/jobs/"+j.id}>{j.title} · {j.score}/100</Link></li>)}</ul></>}
       <p>{Object.entries(data.integrations).map(([k,v])=>k+" · "+v).join(" | ")}</p>
       <Link to="/settings">Integration permissions and notification preferences</Link>
     </Card>
     <Card className="panel"><h2>Automation settings</h2>
       <form onSubmit={e=>{e.preventDefault();void post("policy",policy)}}>
-      <label>Execution mode<select value={policy.mode} onChange={e=>set("mode",e.target.value as Policy["mode"])}><option value="manual">Manual</option><option value="assisted">Assisted</option><option value="autonomous">Autonomous preparation</option></select></label>
+      <label>Execution mode<select value={policy.mode} onChange={e=>set("mode",e.target.value as Policy["mode"])}><option value="manual">Manual</option><option value="assisted">Assisted</option><option value="autonomous">Autonomous discovery</option></select></label>
       <label>Timezone<input required value={policy.timezone} onChange={e=>set("timezone",e.target.value)}/></label>
-      {([["minimum_score","Minimum match score",0,100],["max_age","Maximum publication age (days)",1,365],["analysis_limit","Opportunities per analysis run",1,30],["daily_packages","Package limit per day",0,10]] as const).map(([k,v,min,max])=>
+      {([["minimum_score","Minimum match score",0,100],["max_age","Maximum publication age (days)",1,365],["analysis_limit","Opportunities per analysis run",1,30]] as const).map(([k,v,min,max])=>
         <label key={k}>{v}<input required type="number" min={min} max={max} value={policy[k]} onChange={e=>set(k,Number(e.target.value))}/></label>)}
-      <label>Document language<select value={policy.language} onChange={e=>set("language",e.target.value)}><option value="en">English</option><option value="fr">French</option></select></label>
-      <label>CV template<select value={policy.template} onChange={e=>set("template",e.target.value)}><option value="engineeringresumes">Engineering Resumes</option><option value="engineeringresumes-compact">Engineering Resumes Compact</option></select></label>
       <h3>Saved searches</h3><Link to="/discovery">Manage search locations and sources</Link>
       <label><input type="checkbox" checked={!!policy.cross_location_fallback}
-        onChange={event=>set("cross_location_fallback",event.target.checked)}/>Allow preparation outside selected locations</label>
+        onChange={event=>set("cross_location_fallback",event.target.checked)}/>Allow analysis outside selected locations</label>
       {data.presets.length===0&&<p>Save a search in Internship Discovery to enable scheduled discovery.</p>}
       {data.presets.map(p=><label key={p.id}><input type="checkbox" checked={policy.presets.includes(p.id)} onChange={()=>set("presets",policy.presets.includes(p.id)?policy.presets.filter(i=>i!==p.id):[...policy.presets,p.id])}/>{p.name}</label>)}
       <h3>Schedules</h3><p>Times use {data.policy.timezone}. Manual mode runs on request.</p>

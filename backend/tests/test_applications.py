@@ -213,3 +213,17 @@ def test_package_readiness_and_latest_suggestions(client):
     assert client.post(f"{DOCS}/{existing}/delete", json={}).status_code == 409
     assert any(event["action"] == "Status updated" and event["status"] == "approved" for event in detail()["history"])
     assert advance("applied", True).status_code == 409
+
+
+def test_record_external_submission_without_generated_package(client):
+    role = job(client, "Backend internship")
+    key = client.post(BASE, json={"job_id": role}).raise_for_status().json()["id"]
+    path = f"{BASE}/{key}"
+    row = client.get(path).raise_for_status().json()
+    revision = row["revision"]
+    assert client.post(path + "/external-submission", json={"revision": revision, "confirmed": False}).status_code == 422
+    assert client.post(path + "/external-submission", json={"revision": revision, "confirmed": True}).raise_for_status().json()["status"] == "applied"
+    updated = client.get(path).raise_for_status().json()
+    assert updated["approval"] is None and updated["cv_id"] is None
+    assert updated["history"][0]["action"] == "Owner recorded an external submission"
+    assert client.post(path + "/external-submission", json={"revision": revision, "confirmed": True}).status_code == 409

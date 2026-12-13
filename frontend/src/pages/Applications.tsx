@@ -24,7 +24,7 @@ function Failure({ error }: { error: Error }) {
   )
 }
 
-export function PrepareApplication({ job }: { job: string }) {
+export function TrackApplication({ job }: { job: string }) {
   const navigate = useNavigate()
   const start = useMutation({
     mutationFn: () => application<{ id: number }>("", { job_id: Number(job) }),
@@ -33,7 +33,7 @@ export function PrepareApplication({ job }: { job: string }) {
   return (
     <>
       <button disabled={start.isPending} onClick={() => start.mutate()}>
-        Prepare application
+        Track application
       </button>
       {start.error && <Failure error={start.error} />}
     </>
@@ -568,6 +568,13 @@ export function ApplicationDetails({ id }: { id: string }) {
             >
               Update status
             </button>}
+            {(row.status === "shortlisted" || row.status === "preparing") && (
+              <button onClick={() => {
+                if (window.confirm("Confirm that you already submitted this application outside JobAgent.")) {
+                  action("/external-submission", { confirmed: true })
+                }
+              }}>Record external submission</button>
+            )}
             {row.status === "shortlisted" && (
               <button onClick={() => transition("preparing")}>Prepare package</button>
             )}

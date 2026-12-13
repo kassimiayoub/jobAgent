@@ -6,7 +6,7 @@ from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field, HttpUrl, field_validator
-from sqlalchemy import func, or_, select, text
+from sqlalchemy import case, func, or_, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -47,6 +47,10 @@ def brief(job):
         )
     } | {
         "freshness": freshness(job.published),
+        "last_verified": job.last_seen.replace(tzinfo=UTC) if job.last_seen else None,
+        "availability": ("unavailable" if job.unavailable else "incomplete" if not job.has_description
+                         else "stale" if freshness(job.published) == "stale" else
+                         "provider_seen" if job.last_seen else "unverified"),
         "relevance": "relevant" if job.priority > 0 else "irrelevant" if job.priority < 0 else "uncertain",
     }
 
@@ -318,6 +322,8 @@ def jobs(
         stmt = stmt.where(Job.state == state)
     if relevance != "all":
         stmt = stmt.where({"relevant": Job.priority > 0, "irrelevant": Job.priority < 0, "uncertain": Job.priority == 0}[relevance])
+    geography = case(*((func.matches_location(region, Job.location), place)
+                       for place, region in enumerate(("Morocco", "France", "Remote"))), else_=3)
     order = {
         "priority": Job.priority.desc(),
         "match_score": Job.match_score.desc(),
@@ -325,6 +331,7 @@ def jobs(
         "company": Job.company.asc(),
         "recent": Job.id.desc(),
     }[sort]
+    columns = (geography, order) if sort == "priority" else (order,)
     with Session(request.app.state.engine) as db:
         total = db.scalar(
             select(func.count()).select_from(stmt.with_only_columns(Job.id).subquery())
@@ -334,7 +341,7 @@ def jobs(
             "items": [
                 brief(j)
                 for j in db.scalars(
-                    stmt.order_by(order, Job.id.desc())
+                    stmt.order_by(*columns, Job.id.desc())
                     .offset((page - 1) * size)
                     .limit(size)
                 )
@@ -353,6 +360,21 @@ def detail(key: int, request: Request):
             "description": job.description,
             "original_description": job.original_description,
         }
+
+
+class Availability(BaseModel):
+    unavailable: bool
+
+
+@router.post("/jobs/{key}/availability")
+def set_availability(key: int, availability: Availability, request: Request):
+    with Session(request.app.state.engine) as db, db.begin():
+        job = db.get(Job, key)
+        if not job:
+            raise HTTPException(404, "Opportunity not found")
+        job.unavailable = availability.unavailable
+        db.flush()
+        return brief(job)
 
 
 class Decision(BaseModel):

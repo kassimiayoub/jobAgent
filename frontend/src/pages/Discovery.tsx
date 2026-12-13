@@ -1,4 +1,4 @@
-import { PrepareApplication } from "@/pages/Applications"
+import { TrackApplication } from "@/pages/Applications"
 import { useEffect, useState } from "react"
 import { Link } from "react-router-dom"
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query"
@@ -33,6 +33,11 @@ function useAction() {
   })
 }
 
+const availabilityLabels = {
+  unavailable: "Marked unavailable", stale: "Potentially stale", incomplete: "Incomplete listing",
+  provider_seen: "Seen in the provider feed", unverified: "Availability unverified",
+}
+
 export function JobDetails({ id }: { id: string }) {
   const query = useQuery({
     queryKey: ["discovery", "detail", id],
@@ -51,7 +56,9 @@ export function JobDetails({ id }: { id: string }) {
         {job.company} · {job.location} · {job.source} · {job.published ?? "Date unavailable"}
       </p>
       <p>Verified skills mentioned · {job.skills.join(", ") || "None found"}</p>
-      <p>Status · {job.state} · Relevance {job.relevance}{job.freshness === "stale" && " · Potentially stale"}</p>
+      <p>Status · {job.state} · {availabilityLabels[job.availability ?? "unverified"]}
+        {job.last_verified && ` · Last seen ${new Date(job.last_verified).toLocaleDateString()}`}
+      </p>
       <div className="profile-actions">
         {["shortlisted", "dismissed", "discovered"].map((s, i) => (
           <button
@@ -62,12 +69,16 @@ export function JobDetails({ id }: { id: string }) {
             {["Shortlist", "Dismiss", "Restore"][i]}
           </button>
         ))}
+        <button disabled={action.isPending}
+          onClick={() => action.mutate({ path: "/jobs/" + id + "/availability", body: { unavailable: job.availability !== "unavailable" } })}>
+          {job.availability === "unavailable" ? "Clear unavailable status" : "Mark unavailable"}
+        </button>
         <a href={job.url} target="_blank" rel="noopener noreferrer">
           Original application link ↗
         </a>
       </div>
-      <Link to={"/cv-studio?job="+id}>Generate CV</Link>
-      <PrepareApplication job={id}/>
+      <Link to={"/cv-studio?job="+id}>Open optional CV Studio</Link>
+      <TrackApplication job={id}/>
       {action.error && <Failure error={action.error} />}
       <button
         disabled={action.isPending}
@@ -91,12 +102,19 @@ export function JobDetails({ id }: { id: string }) {
           <p>
             {job.analysis.basis} · {job.analysis.status} · {job.analysis.eligibility}
             {job.analysis.technical_score != null && ` · Technical compatibility ${job.analysis.technical_score}/100`}
+            {job.analysis.workplace && ` · Workplace ${job.analysis.workplace.toLowerCase()}`}
             {job.analysis.evidence_coverage != null && ` · Evidence coverage ${job.analysis.evidence_coverage}%`}
           </p>
           {(
             [
-              ["Matching skills", "matching"],
+              ["Posting summary", "summary"],
+              ["Responsibilities", "responsibilities"],
+              ["Required technical skills", "required_skills"],
+              ["Preferred technical skills", "preferred_skills"],
+              ["Mandatory skills to verify", "required_gaps"],
               ["Skills without verified evidence", "missing"],
+              ["Preferred skills without verified evidence", "preferred_gaps"],
+              ["Matching skills", "matching"],
               ["Requirements", "requirements"],
               ["Relevant projects", "projects"],
               ["Relevant experience", "experience"],
@@ -105,9 +123,12 @@ export function JobDetails({ id }: { id: string }) {
               ["Reasons to apply", "apply"],
               ["Concerns to review", "skip"],
               ["CV adjustments", "adjustments"],
+              ["Motivation letter talking points", "talking_points"],
               ["AI-selected requirements", "highlights"],
             ] as const
-          ).map(([label, key]) => (
+          ).filter(([, key]) => key === "missing"
+            ? job.analysis?.required_gaps === undefined && !!job.analysis?.missing.length
+            : !!job.analysis?.[key]?.length).map(([label, key]) => (
             <div key={key}>
               <b>{label}</b>
               {key === "requirements" && job.analysis?.supporting ? (
@@ -116,7 +137,7 @@ export function JobDetails({ id }: { id: string }) {
                     <li key={label}><div><strong>{label}</strong><p>{job.analysis?.supporting?.[label]}</p></div></li>
                   ))}
                 </ul>
-              ) : <p>{job.analysis?.[key].join(" · ") || "None identified"}</p>}
+              ) : <p>{job.analysis?.[key]?.join(" · ") || "None identified"}</p>}
             </div>
           ))}
         </section>
@@ -472,6 +493,21 @@ function RunSources({ run }: { run: Run }) {
   )
 }
 
+function OtherSources() {
+  return (
+    <details className="panel">
+      <summary>Native alerts and manual sources</summary>
+      <p>Open the provider’s own alerts, then paste the public listing URL and description into Import a job URL. Gmail can display job alerts in Inbox.</p>
+      <ul>
+        <li><a href="https://www.linkedin.com/help/linkedin/answer/a511279" target="_blank" rel="noreferrer">LinkedIn native alerts</a> · manual import</li>
+        <li><a href="https://www.indeed.com/help/job-seekers/articles/204488890-starting-stopping-and-managing-job-alerts" target="_blank" rel="noreferrer">Indeed native alerts</a> · manual import</li>
+        <li>ReKrute, Emploi.ma, Stagiaires.ma, ANAPEC and other employer sites · manual import</li>
+      </ul>
+      <p>Direct job search requires authorized access. Automatic Gmail alert ingestion is gated pending provider and Google API permission.</p>
+    </details>
+  )
+}
+
 export function Discovery() {
   const settings = useQuery({
     queryKey: ["discovery", "config"],
@@ -531,6 +567,7 @@ export function Discovery() {
   return (
     <div className="profile discovery">
       <SearchForm settings={settings.data} running={!!active} onStart={() => setHistory(1)} />
+      <OtherSources />
       <ManualImport />
       <Card className="panel">
         <h2>Search history</h2>
@@ -647,8 +684,9 @@ export function Discovery() {
                     <td>{j.company}</td>
                     <td>{j.location}</td>
                     <td>{j.published ?? "Unknown"}{j.freshness === "stale" && <small> · Potentially stale</small>}</td>
-                    <td>{j.source}</td>
-                    <td>{j.state}<small> · {j.relevance === "uncertain" ? "Needs relevance review" : j.relevance}</small></td>
+                    <td>{j.source}{j.last_verified && <small> · Seen {new Date(j.last_verified).toLocaleDateString()}</small>}</td>
+                    <td>{j.state}<small> · {j.availability === "unavailable" || j.availability === "incomplete"
+                      ? availabilityLabels[j.availability] : j.relevance === "uncertain" ? "Needs relevance review" : j.relevance}</small></td>
                     <td>
                       {j.match_score == null ? "Unanalyzed" : j.match_score + "/100"}{" "}
                       <button

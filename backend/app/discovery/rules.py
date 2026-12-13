@@ -20,6 +20,16 @@ KEYWORDS = [
     "Full Stack Developer Intern",
     "DevOps Intern",
     "Software Development Internship",
+    "Stage développement frontend",
+    "Frontend Development Internship",
+    "Stage programmation système C++",
+    "Systems Programming Internship",
+    "Stage DevOps Cloud",
+    "Cloud Engineering Internship",
+    "Stage bases de données",
+    "Database Development Internship",
+    "Stage développement applications IA",
+    "AI Application Development Internship",
 ]
 SOURCES = {
     "inetum": "Inetum · SmartRecruiters",
@@ -27,6 +37,8 @@ SOURCES = {
     "nuitee": "Nuitée · Greenhouse",
     "scaleway": "Scaleway · Lever",
     "devoteam": "Devoteam · SmartRecruiters",
+    "sqli": "SQLI · SmartRecruiters",
+    "coface": "Coface · SmartRecruiters",
     "screeningpass": "Screeningpass · France",
     "arbeitnow": "Arbeitnow · Europe",
     "hellowork": "HelloWork · licensed JobSpy access",
@@ -154,13 +166,14 @@ def preferences(db):
         ((fr, en) for pattern, fr, en in roles if re.search(pattern, evidence)),
         ("Stage développement logiciel", "Software Engineer Intern"),
     )
-    terms = list(dict.fromkeys([keyword, *pair]))
+    terms = list(dict.fromkeys([keyword, *pair, "Stage PFE informatique", "Software Engineering Internship"]))
     places = locations or ["Morocco", "France", "Remote"]
-    places = sorted(places, key=lambda place: not location_matches("Morocco", place))
+    places = sorted(places, key=lambda place: next((i for i, region in enumerate(("Morocco", "France", "Remote"))
+                                                  if location_matches(region, place)), 3))
     config = Config(
         keywords=terms,
         locations=places[:8],
-        sources=["inetum", "alten", "nuitee", "scaleway"],
+        sources=["inetum", "alten", "devoteam", "nuitee", "sqli", "coface", "scaleway"],
         keyword=keyword,
         location=places[0],
         months=min(36, int(match[1])) if match else 0,
@@ -254,16 +267,18 @@ SOFTWARE = re.compile(
     r"developpeu(?:r|se)s?|developpement (?:web|informatique|logiciel|d.applications?)|"
     r"web (?:developer|development|engineering)|programming|programmation|genie logiciel|"
     r"cybersecurite|cybersecurity|data (?:engineer|science)|machine learning|"
-    r"intelligence artificielle|ingenierie informatique|informatique|servicenow)\b"
+    r"intelligence artificielle|(?:ai|ia) (?:application|engineer)|cloud (?:engineer|engineering)|"
+    r"bases? de donnees|databases?|database development|ingenierie informatique|informatique|servicenow)\b"
+    r"|(?<![\w+])c\+\+(?![\w+])"
 )
 NON_SOFTWARE = re.compile(
     r"\b(?:comptab\w*|accounting|accountant|paie|payroll|audit financier|"
-    r"controle de gestion|finance|ressources humaines|human resources|recrutement|"
-    r"business development|content marketing|communication|juridique|sales)\b"
+    r"controle de gestion|finance|ressources humaines|human resources|rh|recrutement|"
+    r"business development|marketing|communication|juridique|sales|customer care|pmo)\b"
 )
 DUTIES = re.compile(
-    r"\b(?:develop(?:per|ing)?|implement(?:er|ing)?|concevoir|programmer|build|design|"
-    r"maintain|ecrire|creer)\b.{0,65}\b(?:api|application[s]?|logiciel[s]?|software|"
+    r"\b(?:develop(?:per|ing|pement)?|implement(?:er|ing)?|concevoir|programmer|build|design|"
+    r"maintain|ecrire|creer)\b.{0,65}\b(?:apis?|applications?|logiciels?|software|"
     r"fonctionnalite[s]?|web|code|pipeline[s]?)\b"
 )
 
@@ -271,10 +286,10 @@ DUTIES = re.compile(
 def relevance_priority(title, description):
     """Positive values are software role evidence. Zero needs review, minus one is off-topic."""
     role = fold(title)
+    if NON_SOFTWARE.search(role) and not SOFTWARE.search(role):
+        return -1
     if SOFTWARE.search(role):
         return 4 + 2 * bool(re.search(r"\bpfe\b|fin d.etudes|final.year", role + " " + fold(description)))
-    if NON_SOFTWARE.search(role):
-        return -1
     text = fold(description)
     # For a generic title, look for work performed by the intern instead of technology branding.
     if DUTIES.search(text):
@@ -331,13 +346,17 @@ def normalize(row, config, skills, *, rejections=None):
         or re.search(rf"\b{config.months}\s*(mois|months?)\b", corpus)
     ):
         return reject("duration")
+    priority = relevance_priority(title, desc)
+    if priority < 0:
+        return reject("irrelevant_role")
     tokens = [
         t
         for t in re.findall(r"[\w+#]+", fold(config.keyword))
-        if t not in {"stage", "intern", "internship", "de", "en"}
+        if t not in {"stage", "stagiaire", "intern", "internship", "de", "en", "and", "et", "in"}
     ]
-    if tokens and not any(word(t, corpus) for t in tokens):
-        return reject("irrelevant_role" if relevance_priority(title, desc) < 0 else "keyword")
+    generic = set(tokens) <= {"pfe", "informatique", "software", "engineering"}
+    if tokens and not (generic and priority > 0) and not any(word(t, corpus) for t in tokens):
+        return reject("keyword")
     if config.skill and not word(config.skill, corpus):
         return reject("skill")
     from app.matching.rules import skill_key, technologies
@@ -360,7 +379,7 @@ def normalize(row, config, skills, *, rejections=None):
         identity=identity,
         description=desc,
         original_description=row.get("description") or "",
-        priority=relevance_priority(title, desc),
+        priority=priority,
         skills=matches,
     )
 

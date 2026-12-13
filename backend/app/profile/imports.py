@@ -30,7 +30,7 @@ def candidate(section: str, value: str, source: str, **fields: str) -> dict:
             "fields":{k:v.strip()[:6000] for k,v in fields.items() if v and v.strip()}}
 
 
-def pdf_candidates(data: bytes, label: str) -> list[dict]:
+def pdf_candidates(data: bytes, label: str, *, reference=False) -> list[dict]:
     if not data.startswith(b"%PDF-") or b"%%EOF" not in data[-2048:]:
         raise HTTPException(422, "Select a complete PDF document")
     with tempfile.TemporaryDirectory(prefix="jobagent-cv-") as directory:
@@ -49,6 +49,8 @@ def pdf_candidates(data: bytes, label: str) -> list[dict]:
         if result.returncode or not output.exists():
             raise HTTPException(422, "The PDF is encrypted, damaged or exceeds extraction limits")
         lines = output.read_text(encoding="utf8", errors="replace").splitlines()
+    if reference:
+        lines = [part for line in lines for part in re.split(r"\s{3,}", line.strip())]
     rows = []
     section = "unassigned"
     for line in lines:
@@ -56,6 +58,12 @@ def pdf_candidates(data: bytes, label: str) -> list[dict]:
         if not line:
             continue
         heading = HEADINGS.get(line.casefold().rstrip(":"))
+        if reference and not heading:
+            heading = {"technical competencies": "skill", "compétences techniques": "skill",
+                       "professional background": "experience", "professional profile": "summary",
+                       "spoken languages": "language", "langues parlées": "language",
+                       "selected projects": "project", "academic background": "education",
+                       "projets académiques": "project"}.get(line.casefold().rstrip(":"))
         if heading:
             section = heading
             continue
@@ -67,8 +75,8 @@ def pdf_candidates(data: bytes, label: str) -> list[dict]:
             rows.append(candidate("email", line, label))
         else:
             rows.append(candidate(section, line, label))
-        if len(rows) > 200 or len(line) > 6000:
-            raise HTTPException(422, "CV exceeds the review limit of 200 lines or 6000 characters per line")
+        if len(rows) > (400 if reference else 200) or len(line) > 6000:
+            raise HTTPException(422, "CV exceeds the extraction or per-line character limit")
     if not rows:
         raise HTTPException(422, "No selectable text found. Upload a text-based PDF")
     return rows

@@ -6,6 +6,11 @@ import { MarkdownImport } from "@/components/MarkdownImport"
 import { ProfileEditor, type Editing } from "@/components/ProfileEditor"
 import { downloadProfileFile, loadProfile, profileRequest, ProfileError, type ProfileItem } from "@/lib/profile"
 
+type ReferenceComparison = {
+  file: string
+  lines: { section: string; text: string; state: "corroborated" | "overlap" | "conflict" | "additional" | "unclassified"; fact_ids: number[] }[]
+}
+
 export function Profile() {
   const client = useQueryClient()
   const query = useQuery({queryKey:["profile"],queryFn:loadProfile,retry:false,gcTime:0,refetchOnWindowFocus:false})
@@ -17,6 +22,7 @@ export function Profile() {
   const [tab,setTab] = useState("Verified profile")
   const [target,setTarget] = useState("")
   const [key,setKey] = useState("")
+  const [reference,setReference] = useState<ReferenceComparison>()
   const [page,setPage] = useState(0)
   async function perform(action:()=>Promise<void|string>, message:string) {
     setBusy(true); setError(""); setNotice("")
@@ -75,6 +81,23 @@ export function Profile() {
             <small>Source · {i.source}</small><div className="profile-actions"><button disabled={busy} onClick={()=>open(i,"edit")}>Edit</button>
             <button disabled={busy} onClick={()=>{if(window.confirm("Delete this verified entry?")) remove("/entries/"+i.id,"Entry deleted")}}>Delete</button></div></article>)}</section>
       })}</Card> : <>
+      <Card className="panel"><h2>Reference CVs</h2>
+        <p>Compare the French and English PDFs in the private reference-cvs folder with verified entries.</p>
+        <div className="profile-actions">{(["fr", "en"] as const).map(language => <button key={language} disabled={busy}
+          onClick={() => void perform(async () => {
+            setReference(undefined)
+            const response = await profileRequest("/reference-cvs/" + language + "/compare", { method: "POST", body: "" })
+            setReference(await response.json())
+          }, "Reference CV compared")}>{language === "fr" ? "Compare French CV" : "Compare English CV"}</button>)}</div>
+        {reference && <section><h3>{reference.file}</h3>
+          <p>{reference.lines.filter(line => line.state === "corroborated").length} exact matches to verified entries</p>
+          {reference.lines.filter(line => line.state !== "corroborated").map((line, index) =>
+            <article key={index}><small>{line.state === "conflict" ? "Possible conflict" : line.state === "additional" ? "Possible additional information" : line.state === "overlap" ? "Mentions verified evidence · review the surrounding text" : "Needs classification"} · {line.section}</small>
+              <p>{line.text}</p>
+              {line.fact_ids.map(id => { const fact = data.entries.find(item => item.id === id); return fact &&
+                <p key={id}>Verified · {fact.value}</p> })}
+            </article>)}</section>}
+      </Card>
       <div className="columns"><Card className="panel"><FileText/><h2>Import a CV</h2><p>Text-based PDF, up to 5 MiB. Review each extracted line before saving.</p>
         <label>Choose PDF<input type="file" accept=".pdf,application/pdf" disabled={busy} onChange={e=>{
           const file=e.target.files?.[0];e.target.value=""

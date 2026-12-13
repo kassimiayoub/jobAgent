@@ -29,6 +29,8 @@ export type Listing = {
   url: string
   source: string
   state: string
+  last_verified?: string | null
+  availability?: "unavailable" | "stale" | "incomplete" | "provider_seen" | "unverified"
   freshness: "recent" | "stale" | "unknown"
   relevance: "relevant" | "irrelevant" | "uncertain"
   match_score?: number | null
@@ -69,6 +71,14 @@ export type Preset = { id: number; name: string; config: Filters }
 export type SourceStatus = { available: number; checked: number | null; error: string | null }
 
 export type Analysis = {
+  summary?: string[]
+  responsibilities?: string[]
+  required_skills?: string[]
+  preferred_skills?: string[]
+  required_gaps?: string[]
+  preferred_gaps?: string[]
+  workplace?: string
+  talking_points?: string[]
   score: number
   basis: string
   technical_score?: number | null

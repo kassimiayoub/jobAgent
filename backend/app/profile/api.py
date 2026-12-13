@@ -1,6 +1,7 @@
 import asyncio
 import secrets
 from pathlib import Path
+from typing import Literal
 from urllib.parse import unquote
 
 import httpx
@@ -9,6 +10,7 @@ from fastapi.security import APIKeyHeader
 from sqlalchemy.orm import Session
 
 from app.profile import store
+from app.profile.reference import Comparison, compare
 from app.profile.imports import PDF_LIMIT, github_candidates, pdf_candidates
 from app.profile.markdown import MARKDOWN_LIMIT, markdown_document, parse_markdown
 from app.profile.suggestion import Suggestion, suggest_section
@@ -85,6 +87,18 @@ def remove_pdf(key: int, request: Request, revision: int = Query(ge=0)):
         if not doc:
             raise HTTPException(404, "PDF unavailable")
         db.delete(doc)
+
+
+@router.post("/reference-cvs/{language}/compare")
+async def compare_reference(language: Literal["fr", "en"], request: Request) -> Comparison:
+    state = request.app.state
+    if state.import_lock.locked():
+        raise HTTPException(409, "Another import is running")
+    async with state.import_lock:
+        with Session(state.engine) as db:
+            verified = store.verified_entries(db)
+        workspace = Path(state.engine.url.database).parent
+        return await asyncio.to_thread(compare, workspace, language, verified)
 
 
 @router.post("/imports/pdf", status_code=201)

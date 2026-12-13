@@ -4,7 +4,7 @@ import re
 
 from app.discovery.rules import destination_list, fold, location_matches, word
 
-VERSION = "matching-v3"
+VERSION = "matching-v4"
 TECH = ("Python Django FastAPI Flask Java JavaScript TypeScript React Vue Angular SQL PostgreSQL MySQL "
         "Docker Kubernetes Linux Git GitLab Jenkins Terraform AWS Azure Go Rust PHP Laravel Spring Kotlin "
         "C++ C# C R HTML CSS ServiceNow Node.js Ruby PowerShell Bash .NET").split()
@@ -12,7 +12,7 @@ REQUIRED = re.compile(r"\b(required|must|essential|requirements|exige\w*|obligat
 PREFERRED = re.compile(r"\b(preferred|nice.to.have|a plus|souhait\w*|apprecie\w*|idealement|atout\w*|bonus)\b")
 CANDIDATE = re.compile(r"\b(knowledge|experience|proficiency|familiar|proficient|maitris\w*|connaissance\w*|competence\w*|bases)\b")
 HEADINGS = (
-    ("background", r"présentation de l[’']équipe|pourquoi nous rejoindre|à propos de nous|about (?:us|the company)|who we are|our (?:company|partners|benefits)|company (?:overview|background)|technological partners|nos partenaires|comment se déroule le processus de recrutement"),
+    ("background", r"présentation de l[’']équipe|pourquoi nous rejoindre|à propos de nous|about (?:us|the company)|who we are|our (?:company|partners|benefits)|company (?:overview|background)|additional information|informations complementaires|technological partners|nos partenaires|comment se déroule le processus de recrutement"),
     ("duties", r"vos missions|missions|responsibilities|what you(?:’|')ll do|what you will do"),
     ("profile", r"vos atouts pour nous rejoindre|profil (?:recherché|souhaité)|your profile|qualifications|what you bring"),
     ("required", r"(?:required skills|requirements|required|compétences requises|prérequis)(?=\s*:)"),
@@ -28,6 +28,9 @@ BACKGROUND = re.compile(
 TOPICS = {
     "Web development": r"\b(web|full.stack|backend|frontend|html|css|javascript|react|angular|next\.js|api(?:s)?)\b",
     "AI": r"\b(ia|ai|genai|intelligence artificielle|artificial intelligence|machine learning|llm|ollama)\b",
+    "Systems": r"\b(linux|systems? programming|programmation systeme|embedded|embarque|networking|reseaux?)\b",
+    "DevOps": r"\b(devops|cloud|docker|kubernetes|terraform|deployment|deploiement)\b",
+    "Databases": r"\b(database|bases? de donnees|sql|postgresql|mysql)\b",
     "Automation": r"\b(automation|automatisation|workflow\w*|automatis\w*|ci/cd|pipeline\w*)\b",
 }
 EDUCATION = {
@@ -201,6 +204,8 @@ def evaluate(job, records):
     points = possible = 0
     technical_points = technical_possible = 0
     unresolved = []
+    preferred_gaps, required_gaps, conflicts = [], [], []
+    duties, opening = [], []
 
     def add(label, raw):
         if label not in supporting:
@@ -223,6 +228,8 @@ def evaluate(job, records):
                 evidence.append(f"{section} · {label}")
             else:
                 concerns.append(f"{section} differs from verified profile · {label}")
+            if section in {"Start", "Duration"}:
+                conflicts.append(key)
 
     groups = {}
     for term, (label, category, raw) in terms.items():
@@ -247,9 +254,13 @@ def evaluate(job, records):
             technical_points += weight
         elif skills and not alternative_language:
             gaps.append(label)
-        else:
+            (required_gaps if category == "Required" else preferred_gaps).append(label)
+        elif category == "Required":
+            required_gaps.append(label)
             unresolved.append(f"{category} · {label}")
             unknown.append(f"Verify technical evidence · {label}")
+        else:
+            preferred_gaps.append(label)
     if not any(category != "Optional" for _, category, _ in terms.values()):
         unknown.append("Technical requirements unspecified or unrecognized")
 
@@ -257,6 +268,10 @@ def evaluate(job, records):
     for section, raw, text in excerpts(job.description):
         if section == "background" or BACKGROUND.search(text):
             continue
+        if section == "duties" and len(duties) < 8:
+            duties.append(raw[:420])
+        elif not section and len(opening) < 2:
+            opening.append(raw[:280])
         if section in {"profile", "duties", "preferred"}:
             for topic, pattern in TOPICS.items():
                 if re.search(pattern, text):
@@ -266,7 +281,10 @@ def evaluate(job, records):
         if education and (section in {"profile", "required", "preferred"} or REQUIRED.search(text) or re.search(r"etudiant|student|enrolled", text)):
             facts = [fact_text(r) for r in records if r.section == "education"]
             accepted = any(re.search(EDUCATION[label], fact) for label in education for fact in facts)
-            assess("Education", " / ".join(education), raw, True if accepted else None)
+            if section == "preferred" or PREFERRED.search(text):
+                add("Preferred education · " + " / ".join(education), raw)
+            else:
+                assess("Education", " / ".join(education), raw, True if accepted else None)
         for language, pattern in LANGUAGES.items():
             if re.search(rf"\b(?:{pattern})\b", text) and (section in {"profile", "required"} or REQUIRED.search(text) or re.fullmatch(rf"(?:{pattern})[.]?", text)):
                 facts = [fact_text(r) for r in records if r.section == "language"]
@@ -318,13 +336,32 @@ def evaluate(job, records):
         unknown.append("Location comparison unavailable")
     ranked = rank_evidence(records, terms, role_topics)
     projects, experience = ranked["project"], ranked["experience"]
-    if gaps:
-        concerns.append("No verified skill entry for " + ", ".join(gaps))
+    if required_gaps:
+        concerns.append("Review mandatory technical evidence for " + ", ".join(required_gaps))
+    work_mode = ("Remote" if remote or fold(job.location) == "remote" else
+                 "Hybrid mentioned" if re.search(r"\b(hybrid|hybride)\b", fold(job.description)) else
+                 "On-site mentioned" if re.search(r"\b(on.site|presentiel)\b", fold(job.description)) else "Unspecified")
+    talking_points = []
+    if projects or experience:
+        talking_points.append("Describe your verified contribution in " + (projects or experience)[0])
+    if matches:
+        talking_points.append("Explain how you applied " + ", ".join(matches[:3]) + " to work relevant to this posting")
+    if duties:
+        talking_points.append("Identify which posted responsibility best fits your documented work")
     overall = round(100 * points / possible) if possible else 0
     if concerns or unresolved:
         overall = min(overall, 89)
     return dict(
-        score=overall,
+        version=VERSION, score=overall,
+        summary=opening or duties[:2],
+        responsibilities=duties,
+        required_skills=[label for label, category, _ in terms.values() if category == "Required"],
+        preferred_skills=[label for label, category, _ in terms.values() if category == "Preferred"],
+        required_gaps=required_gaps,
+        preferred_gaps=preferred_gaps,
+        incompatibilities=conflicts,
+        workplace=work_mode,
+        talking_points=talking_points,
         technical_score=round(100 * technical_points / technical_possible) if technical_possible else None,
         unresolved_requirements=list(dict.fromkeys(unresolved)),
         evidence_coverage=round(100 * possible / (possible + len(unresolved))) if possible else 0,
@@ -333,7 +370,8 @@ def evaluate(job, records):
         supporting={label: excerpt[:420] for label, excerpt in supporting.items()},
         unknown=list(dict.fromkeys(unknown)), concerns=concerns, evidence=evidence,
         projects=projects, experience=experience,
-        eligibility="Review flagged requirements" if concerns else "Eligibility needs confirmation",
+        eligibility=("Schedule conflicts with verified availability or duration" if conflicts else
+                     "Review mandatory requirements" if required_gaps or unresolved else "Eligibility needs confirmation"),
         apply=[*matches, *projects[:2], *experience[:2]], skip=concerns,
         adjustments=["Highlight " + item for item in [*projects[:2], *experience[:2], *matches[:4]]],
     )

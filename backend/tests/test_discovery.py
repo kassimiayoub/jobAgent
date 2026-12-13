@@ -67,6 +67,12 @@ def test_api_discovery(client):
         BASE + "/jobs", params={"q": "backend", "location": "Casa"}
     ).json()["items"][0]
     assert job["skills"] == ["Python"] and job["priority"] > 0
+    assert job["availability"] == "provider_seen" and job["last_verified"]
+    path = BASE + f"/jobs/{job['id']}"
+    assert client.post(path + "/availability", json={"unavailable": True}).json()["availability"] == "unavailable"
+    assert client.get(path).json()["availability"] == "unavailable"
+    assert client.post(path + "/availability", json={"unavailable": False}).json()["availability"] == "provider_seen"
+
     path = BASE + "/jobs/" + str(job["id"])
     assert client.get(path).json()["original_description"] == ROW["description"]
     assert client.post(path + "/state", json={"state": "shortlisted"}).is_success
@@ -358,17 +364,18 @@ def test_smartrecruiters_morocco(monkeypatch):
                 "company": {"name": "ALTEN"},
                 "location": {"country": "ma", "city": "Rabat"},
                 "applyUrl": "https://example.org/post/42",
-                "jobAd": {"sections": {"jobDescription": {"text": "Python"}}},
+                "jobAd": {"sections": {"jobDescription": {"text": "Python"},
+                                      "qualifications": {"text": "Knowledge of Docker."}}},
                 "releasedDate": "2026-01-01",
             },
         )
 
     cfg = Config(keyword="Stage PFE", location="Morocco", days=0)
     with httpx.Client(transport=httpx.MockTransport(upstream)) as transport:
-        assert (
-            normalize(fetch("alten", cfg, transport)[0], cfg, [])["location"]
-            == "Rabat, Morocco"
-        )
+        listing = normalize(fetch("alten", cfg, transport)[0], cfg, [])
+        assert listing["location"] == "Rabat, Morocco"
+        assert "Qualifications:" in listing["description"]
+        assert "Qualifications:" not in listing["original_description"]
 
 
 def test_query_api_dispatch_and_retry_after(client, monkeypatch):
@@ -469,3 +476,21 @@ def test_manual_linkedin_lead_completes_existing_canonical_listing(client):
     assert initial["id"] == new["id"] and not new["created"]
     details = client.get(f"{BASE}/jobs/{initial['id']}").json()
     assert details["description"] == "Python API work." and details["source"] == "linkedin-manual"
+
+
+def test_equivalent_smartrecruiters_keywords_share_one_request(client):
+    queries = []
+
+    async def mocked(source, config):
+        queries.append((source, config.keyword, config.location))
+        return {"rows": [ROW]}
+
+    client.app.state.discovery.fetch = mocked
+    client.post(BASE + "/searches", json={
+        "sources": ["coface"], "keywords": ["Stage PFE", "Stage PFE informatique"],
+        "locations": ["Morocco"], "days": 0,
+    }).raise_for_status()
+    run = finish(client)
+    assert run["status"] == "completed" and len(run["reports"]) == 2
+    assert queries == [("coface", "stage", "Morocco")]
+    assert sum(report["added"] for report in run["reports"]) == 1

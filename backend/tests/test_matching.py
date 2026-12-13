@@ -44,6 +44,10 @@ def test_matching_lifecycle(client):
 
     a = analyze()
     assert a["matching"] == ["Python"] and set(a["missing"]) == {"Docker", "SQL"}
+    assert a["required_skills"] == ["Python", "Docker"]
+    assert a["preferred_skills"] == ["SQL"] and a["preferred_gaps"] == ["SQL"]
+    assert a["required_gaps"] == ["Docker"]
+    assert all("SQL" not in concern for concern in a["concerns"])
     assert (
         a["projects"] == ["Example API"]
         and 0 < a["score"] < 100

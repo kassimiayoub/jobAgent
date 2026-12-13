@@ -175,3 +175,30 @@ def test_enabled_polling_delivers_only_to_authorized_chat(client, configured, mo
     assert "JobAgent is running" in received[0]["text"]
     assert client.get(BASE+"/status").json()["connected"]
     client.post(BASE+"/settings",json={"chat_id":CHAT,"enabled":False}).raise_for_status()
+
+
+def test_daily_summary_and_public_application_link(client, configured):
+    from dataclasses import replace
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+
+    worker, _ = configured
+    cfg = replace(worker.config(), notifications=("high_match", "daily_summary"))
+    key = job(client, "Backend internship")
+    with write(worker.engine) as db:
+        listing = db.get(Job, key)
+        listing.source = "coface"
+        listing.published = datetime.now(ZoneInfo("Africa/Casablanca")).date() - timedelta(days=1)
+        listing.url = "https://jobs.smartrecruiters.com/Coface/42?tracking=private"
+        listing.match_score = 92
+        listing.analysis = {"matching": ["Private verified evidence"], "required_skills": ["Docker"], "required_gaps": ["Docker"]}
+    worker.collect(cfg)
+    worker.collect(cfg)
+    with Session(worker.engine) as db:
+        rows = list(db.scalars(select(Delivery).where(Delivery.owner == cfg.owner)))
+        assert len(rows) == 2
+        assert sum(row.key.startswith("digest:") for row in rows) == 1
+        message = next(row.message for row in rows if row.key.startswith("match:"))
+        assert "https://jobs.smartrecruiters.com/Coface/42" in message
+        assert "Docker" in message and "1 matching verified skills" in message
+        assert "private" not in message.lower()

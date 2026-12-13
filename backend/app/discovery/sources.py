@@ -110,6 +110,10 @@ class Screeningpass(PublicBoard):
         return jobs
 
 
+class SmartPosting(JobPost):
+    plain_description: str
+
+
 class SmartRecruiters(PublicBoard):
     """Public employer Posting API. Fetch the original description using the posting ID."""
 
@@ -135,13 +139,16 @@ class SmartRecruiters(PublicBoard):
             r = self.read(base + "/" + key)
             loc = r.get("location") or {}
             country = loc.get("country", "")
-            description = "\n".join(
-                str(block.get("text") or "")
-                for block in r["jobAd"]["sections"].values()
-                if isinstance(block, dict)
-            )
+            labels = {"companyDescription": "About the company", "qualifications": "Qualifications",
+                      "additionalInformation": "Additional information"}
+            sections = [(labels.get(section, ""), str(block.get("text") or ""))
+                        for section, block in r["jobAd"]["sections"].items() if isinstance(block, dict)]
             jobs.append(
-                JobPost(
+                SmartPosting(
+                    plain_description="\n".join(
+                        (label + ":\n" if label else "") + BeautifulSoup(block, "html.parser").get_text("\n", strip=True)
+                        for label, block in sections if block
+                    ),
                     title=r["name"],
                     company=r["company"]["name"],
                     id=key,
@@ -154,7 +161,7 @@ class SmartRecruiters(PublicBoard):
                         ),
                     ),
                     listing_type=(r.get("typeOfEmployment") or {}).get("label"),
-                    description=description,
+                    description="\n".join(block for _, block in sections),
                     date_posted=r["releasedDate"][:10],
                     is_remote=loc.get("remote", False),
                 )
@@ -162,7 +169,7 @@ class SmartRecruiters(PublicBoard):
         return jobs
 
 
-SMART_TENANTS = {"devoteam": "Devoteam", "alten": "ALTEN", "inetum": "Inetum2"}
+SMART_TENANTS = {"devoteam": "Devoteam", "alten": "ALTEN", "inetum": "Inetum2", "sqli": "SQLI1", "coface": "Coface"}
 
 
 class Nuitee(PublicBoard):
@@ -293,9 +300,10 @@ def fetch(source, cfg, client):
     for job in board.scrape(inputs):
         row = job.model_dump(mode="json")
         row["job_type"] = " ".join(filter(None, [row["job_type"], row["listing_type"]]))
-        row["plain"] = BeautifulSoup(row["description"] or "", "html.parser").get_text(
-            "\n", strip=True
-        )
+        if isinstance(job, SmartPosting):
+            row["plain"] = row.pop("plain_description")
+        else:
+            row["plain"] = BeautifulSoup(row["description"] or "", "html.parser").get_text("\n", strip=True)
         if isinstance(job, DatedInternship):
             low, high = job.min_months, job.max_months
             row.update(min_months=low or high or 0, max_months=high or low or -1)

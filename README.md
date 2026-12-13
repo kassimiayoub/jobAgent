@@ -1,6 +1,6 @@
 # JobAgent
 
-A local-first internship workspace for Fedora. The dashboard provides internship discovery, workspace activity and a verified professional profile with reviewed Markdown, CV and GitHub imports. Future modules have navigable empty states. No personal account setup is needed.
+A private, local-first internship discovery, matching and application tracker for Fedora. JobAgent searches permitted sources, explains fit using verified profile evidence, and tracks applications you submit yourself. CV Studio remains available for optional manual drafting.
 
 For daily local use, follow the [Fedora production setup](#fedora-production-service).
 
@@ -56,15 +56,19 @@ A structured project entry can use this layout:
 
 The protected API is under `/api/profile`. Swagger's **Authorize** accepts the local key through the `X-JobAgent-Key` header. The dashboard uses the Vite proxy and a same-origin session. The API requires the current profile revision on edits, confirmations, rejections and deletions. A conflict prompts a fresh review. Imported binary data lives inside SQLite in the ignored data directory. The PDF parser uses private temporary storage, a 256 MiB address-space limit, a 256 KiB text-output limit, a CPU limit and a 10-second wall timeout. One import runs at a time. Both `pdftotext` and `prlimit` were present on the verified Fedora installation.
 
+### Reference CVs
+
+Place owner-only PDFs in the workspace’s `reference-cvs/` directory. The French slot reads `cv_french.pdf`. The English slot accepts `cv-english.pdf` or `cv_english.pdf`. In **My profile → Import & review → Reference CVs**, open each comparison to see exact matches, possible overlap, potential conflicts and lines that need classification. The comparison uses local text extraction. Use the profile’s existing import and review controls to add or correct a fact. Matching reads only verified entries.
+
 ## Internship discovery
 
-Unlock **My profile**, then open **Internship discovery**. Enter one keyword and one location per line in the respective fields. The profile supplies initial French and English terms, preferred locations and a duration when recognizable. Morocco is first in the default location list, followed by up to five profile locations, then France and Remote. Use **Save configuration** to name a reusable search, or **Use last search** to restore the latest run.
+Unlock **My profile**, then open **Internship discovery**. Enter one keyword and one location per line in the respective fields. The profile supplies initial French and English terms, preferred locations and a duration when recognizable. Morocco comes first, followed by France and remote when selected in the profile or saved search. Use **Save configuration** to name a reusable search, or **Use last search** to restore the latest run.
 
-**Search now** processes every keyword and location combination for the selected sources. Sources with query APIs receive separate requests. Sources with a fixed feed are read once per run and filtered locally for each combination. The status beside each source shows its last outcome and remaining cooldown. Use the queue button to include a cooling source, or leave it selected if already included. The runner continues with eligible sources first and retries a rate-limited query once after its cooldown. Search history shows completed query counts, unique listings per source, zero results and errors. Cancelling preserves completed results. Restarting the backend interrupts the run and preserves stored cooldowns.
+**Search now** processes every keyword and location combination for the selected sources. Fixed feeds are read once per run. SmartRecruiters reuses requests for equivalent generic queries at the same location and filters each local combination independently. The status beside each source shows its last outcome and remaining cooldown. Use the queue button to include a cooling source, or leave it selected if already included. The runner continues with eligible sources first and retries a rate-limited query once after its cooldown. Search history shows completed query counts, unique listings per source, zero results and errors. Cancelling preserves completed results. Restarting the backend interrupts the run and preserves stored cooldowns.
 
 | Automated source | Scope |
 |---|---|
-| ALTEN, Inetum and Devoteam via SmartRecruiters | Employer boards with country or city filters, including Morocco and France. [Posting API](https://developers.smartrecruiters.com/docs/posting-api) |
+| ALTEN, Inetum, Devoteam, SQLI and Coface via SmartRecruiters | Employer boards with country or city filters, including Morocco and France. [Posting API](https://developers.smartrecruiters.com/docs/posting-api) |
 | Nuitée via Greenhouse | Employer board that includes Moroccan roles when listed. [Job Board API](https://docs.greenhouse.io/job-board.html) |
 | Scaleway via Lever | Employer board for France and roles explicitly tagged as remote. [Postings API](https://github.com/lever/postings-api) |
 | Screeningpass | French internship and apprenticeship search, subject to anonymous quotas. [Service documentation](https://www.screeningpass.ai/en-us/guides/job-search-api-mcp/) |
@@ -73,19 +77,21 @@ Unlock **My profile**, then open **Internship discovery**. Enter one keyword and
 
 ### Other boards and manual import
 
+The [source registry](knowledge/DISCOVERY_SOURCES.md) records employer access decisions and live probe results.
+
 JobSpy’s bundled scrapers include LinkedIn, Indeed, Glassdoor and Bayt. The MIT license covers the library. Each provider sets its own rules for automated access, so the dashboard exposes only the sources configured above. **Import a job URL** accepts a listing link and optional title, company, location or description. It saves those fields locally without fetching the page. A duplicate opens the existing record. [JobSpy repository](https://github.com/speedyapply/JobSpy)
 
 | Source | Access decision |
 |---|---|
-| LinkedIn | Manual links. LinkedIn prohibits scraping tools and other automated activity covered by its policy. [Prohibited software policy](https://www.linkedin.com/help/linkedin/answer/a1341387) |
-| Indeed Morocco | Manual links. Automated access depends on permission under Indeed’s terms. [Indeed Morocco terms](https://ma.indeed.com/legal?hl=en) |
+| LinkedIn | Native alerts and manual import. The documented job-posting API serves partner posting workflows. [Native alerts](https://www.linkedin.com/help/linkedin/answer/a511279) · [Prohibited software policy](https://www.linkedin.com/help/linkedin/answer/a1341387) · [Posting API](https://learn.microsoft.com/en-us/linkedin/talent/job-postings/api/overview) |
+| Indeed Morocco | Native alerts and manual import. The publisher integration requires approved access. [Alerts](https://www.indeed.com/help/job-seekers/articles/204488890-starting-stopping-and-managing-job-alerts) · [Morocco terms](https://ma.indeed.com/legal?hl=en) · [Publisher documentation](https://docs.indeed.com/indeed-plus/publisher-js-plugin) |
 | Glassdoor and Bayt | Manual links. Permission for the bundled JobSpy scrapers was not established. [Glassdoor terms](https://www.glassdoor.com/about/terms/) · [Bayt terms](https://www.bayt.com/en/pages/terms/) |
 | ReKrute | Manual links. Candidate alerts and partner distribution do not establish access to a public listings API. [ReKrute terms](https://www.rekrute.com/fr/conditions-utilisation.html) |
-| Stagiaires.ma, Emploi.ma and MarocAnnonces | Manual links. No permitted public automated listings interface was verified. [Stagiaires.ma](https://www.stagiaires.ma/) · [Emploi.ma terms](https://www.emploi.ma/conditions-generales-utilisation) · [MarocAnnonces FAQ](https://www.marocannonces.com/faq.html) |
+| Stagiaires.ma, Emploi.ma, ANAPEC and MarocAnnonces | Manual links. No permitted public automated listings interface was verified. [Stagiaires.ma](https://www.stagiaires.ma/) · [Emploi.ma terms](https://www.emploi.ma/conditions-generales-utilisation) · [MarocAnnonces FAQ](https://www.marocannonces.com/faq.html) |
 | Welcome to the Jungle | Manual links. Its terms restrict scraping and the documented Welcome Kit interface requires recruiter credentials. [Terms](https://www.welcometothejungle.com/en/pages/terms) · [Welcome Kit API](https://developers.welcomekit.co/) |
 | Other Moroccan company career pages | Manual links unless the employer offers a documented public feed or explicitly permits automation. The combined employer feeds above cover only their listed companies. |
 
-Filter and sort results in the table. Open a position to read its description, follow its application link, shortlist it, dismiss it or restore it. Overview counts stored jobs and non-dismissed jobs with positive deterministic priority. Priority adds two points each for software and final-year terms and up to five for verified skill mentions.
+Filter and sort results in the table. Open a position for the posting summary, technical and eligibility evidence, CV recommendations and letter talking points. Use the original application link and mark a listing unavailable if it has closed. Publication age and last observation in a provider feed are shown separately. A positive observation establishes that the listing appeared in the feed on that date. Limited searches cannot establish that an omitted listing has closed.
 
 Use zero for any publication age or duration. Strict filters exclude jobs without the necessary evidence. Remote requires source metadata, and result counts depend on the selected boards and their bounded result pages. Query sources receive search keywords and locations. Full profile records and screening answers stay local. Discovery uses no AI calls.
 
@@ -196,16 +202,15 @@ In **Interviews**, create a local plan manually or use recruiter message evidenc
 
 Telegram sends short job, application, recruiter, reminder and error summaries. Review links point to the loopback dashboard and require your local unlock. The bot needs a running backend. Upcoming interview reminders cover the next 24 hours, and repeated source events are deduplicated. Telegram rate limits and connection failures before dispatch are retried up to three attempts. If delivery is uncertain, JobAgent preserves that outcome and avoids replay. Real bot authorization, polling and delivery await owner configuration.
 
-## Autonomous preparation
+## Autonomous discovery and manual tracking
 
-Unlock **My profile**, then open **AI Agent**. Automation starts disabled. Select saved searches, set the score and publication-age limits, choose a document language and template, and save. Manage keywords, permitted sources and locations in **Internship discovery**. Enable individual integration schedules only after configuring the corresponding account in **Settings & integrations**.
+Unlock **My profile**, then open **AI Agent**. Automation starts disabled on new workspaces. Select saved searches, set the analysis and publication-age limits, and enable the task schedules you want. **Preview dry run** shows the plan using current local records. **Run now** executes the enabled discovery, analysis and opted-in integration steps. Progress, retries and rejection reasons remain visible in the search and execution histories.
 
-- **Manual** runs selected tasks on request. **Assisted** schedules discovery and matching and lists shortlisted opportunities for review. **Autonomous preparation** can also generate documents and stage a package. **Start agent** enables the saved mode. Overdue enabled schedules can run immediately.
-- **Preview dry run** records a local plan based on current records and makes no provider requests. **Run now** executes a selected task or the enabled workflow steps. The dashboard shows progress, recent history, retries and the next execution in the configured timezone.
-- Defaults allow five opportunities per analysis pass and one package per local calendar day, with a 75-point minimum and 30-day publication window. Undated, stale, dismissed and unrelated listings stay available for manual review. Shortlisting requires verified supporting evidence. Read the matching concerns, localization notes and screening questions before approving a package.
-- **Pause**, **Disable** and **Cancel current run** stop work at a checkpoint. A bounded provider request or document render already in progress may finish first. Completed documents stay available. Preparation reuses current document versions and leaves existing applications under owner control.
-- Gmail and Calendar schedules synchronize one bounded batch per run. Inbox and Interviews retain the review steps. Telegram uses its existing authorized outbox and category preferences. In scheduled modes, the reminders and notifications schedules control collection. In standalone or manual mode the independently enabled bot retains its normal polling behavior.
-- The backend must be running for schedules to execute. After a restart overdue tasks coalesce into one run each. Scheduled failures retry after one and two minutes before returning to the configured interval. Check **Internship discovery → Search history** for provider failures and cooldowns. Each saved search has a five-minute automation budget; narrow lengthy searches or run them manually.
+The scheduler searches, filters, deduplicates and scores results. Analysis leaves the owner’s shortlist decisions intact. **Start agent** enables the saved mode. **Pause**, **Disable** and **Cancel current run** stop work at a checkpoint. Each saved search retains its five-minute automation budget and resumes unfinished work later.
+
+Open **Applications** to track an internship. After submitting with your own documents, choose **Record external submission** and confirm. Existing generated packages use their version-bound approval workflow. Generate documents manually in **CV Studio** when useful.
+
+Telegram uses the existing owner-only bot allowlist. Enable new internship alerts, strong match alerts or the optional daily count of relevant listings published the previous day. The bot can include a public employer application link and summarized overlap with the posting. Gmail remains read-only. Automatic alert extraction stays gated pending provider and Google API authorization.
 
 ## Fedora production service
 
@@ -234,7 +239,7 @@ For an update, stop JobAgent and create a backup before changing the checkout. A
 
 If port 8000 is occupied, stop the development server or identify the listener with `ss -ltnp 'sport = :8000'`. JobAgent leaves existing listeners alone. After fixing repeated startup failures, run `systemctl --user reset-failed jobagent.service` and start again. If the user bus is unavailable, run management commands from a logged-in Fedora session. If Ollama is unavailable, the scheduler can still use deterministic matching. Set `JOBAGENT_MATCH_PROVIDER=rules` in `.env` for rules-only operation or use the existing Ollama service with `JOBAGENT_MATCH_MODEL=qwen3:0.6b`. Restart JobAgent after changing the environment.
 
-Owner setup remains required for [Gmail OAuth](#gmail-setup-and-recruiter-communication), [Google Calendar OAuth](#google-calendar-setup), and [Telegram](#telegram-bot-setup). Then choose [execution modes and schedules](#autonomous-preparation) in AI Agent. Fresh workspaces start with automation disabled.
+Owner setup remains required for [Gmail OAuth](#gmail-setup-and-recruiter-communication), [Google Calendar OAuth](#google-calendar-setup), and [Telegram](#telegram-bot-setup). Then choose [execution modes and schedules](#autonomous-discovery-and-manual-tracking) in AI Agent. Fresh workspaces start with automation disabled.
 
 ### Private backups and restore
 
@@ -255,7 +260,7 @@ The workspace backup excludes `profile.key`, Google client files and tokens unde
 
 ### LinkedIn, Indeed and Moroccan listings
 
-Use **Import a job URL** for LinkedIn or Indeed results from your browser or email alerts. Paste the description and enter the publication date when the source shows one. JobAgent recognizes direct LinkedIn listing IDs and Indeed job keys. Reimport the link with a description to complete an empty lead. Incomplete leads stay outside autonomous preparation. Importing a URL makes no request to the website.
+Use **Import a job URL** for LinkedIn or Indeed results from your browser or email alerts. Paste the description and enter the publication date when the source shows one. JobAgent recognizes direct LinkedIn listing IDs and Indeed job keys. Reimport the link with a description to complete an empty lead. Incomplete leads stay outside scheduled matching. Importing a URL makes no request to the website.
 
 LinkedIn's posting API is for approved partners and posting jobs. Indeed's search plugin requires partner access and HTTPS. JobAgent uses the free manual handoff from native email alerts for these providers. Automatic Gmail alert ingestion remains pending confirmation of the applicable platform and Google Workspace access terms. [LinkedIn posting API](https://learn.microsoft.com/en-us/linkedin/talent/job-postings/api/overview) · [LinkedIn alerts](https://www.linkedin.com/help/linkedin/answer/a508396) · [Indeed search plugin](https://docs.indeed.com/indeed-plus/publisher-js-plugin) · [Indeed alerts](https://www.indeed.com/help/job-seekers/articles/204488890-starting-stopping-and-managing-job-alerts)
 

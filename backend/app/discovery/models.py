@@ -1,6 +1,6 @@
 from datetime import date, datetime
-from sqlalchemy import JSON, Index, Text, UniqueConstraint, text
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy import JSON, Index, Text, UniqueConstraint, func, text
+from sqlalchemy.orm import Mapped, column_property, mapped_column
 from app.database import Base
 
 
@@ -24,6 +24,9 @@ class Job(Base):
     match_score: Mapped[int | None]
     match_key: Mapped[str | None]
     analysis: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), deferred=True)
+    last_seen: Mapped[datetime | None]
+    unavailable: Mapped[bool] = mapped_column(server_default=text("0"))
+    has_description = column_property(func.length(func.trim(description)) > 0)
     priority: Mapped[int] = mapped_column(index=True)
     state: Mapped[str] = mapped_column(default="discovered", index=True)
 

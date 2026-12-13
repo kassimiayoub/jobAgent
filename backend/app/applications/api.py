@@ -357,6 +357,23 @@ def notes(key: int, body: Note, request: Request):
         return {"revision": app.revision}
 
 
+class ExternalSubmission(Revision):
+    confirmed: Literal[True]
+
+
+@router.post("/{key}/external-submission")
+def external_submission(key: int, body: ExternalSubmission, request: Request):
+    with write(request.app.state.engine) as db:
+        app = get(db, key, body.revision)
+        if app.status not in {"shortlisted", "preparing"} or app.submitted or app.approval:
+            raise HTTPException(409, "This application already has a submission or is in a package approval flow.")
+        app.status, app.submitted = "applied", now()
+        app.review_digest = None
+        record(db, app, "Owner recorded an external submission")
+        event(db, "Application status updated")
+        return {"revision": app.revision, "status": app.status}
+
+
 @router.post("/{key}/status")
 def change(key: int, body: Change, request: Request):
     with write(request.app.state.engine) as db:

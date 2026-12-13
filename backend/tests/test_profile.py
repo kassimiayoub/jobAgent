@@ -180,3 +180,19 @@ def test_upstream_errors_do_not_stage_partial_imports(client, monkeypatch, statu
     assert response.status_code == expected
     assert calls == ["api.github.com", "api.github.com"]
     assert not snapshot(client)["proposals"]
+
+
+
+def test_reference_cv_comparison_is_read_only(client, directory):
+    assert save(client, "email", "verified@example.org").is_success
+    assert save(client, "skill", "Python").is_success
+    references = directory / "reference-cvs"
+    references.mkdir(mode=0o700)
+    pdf = references / "cv-english.pdf"
+    pdf.write_bytes(synthetic_pdf(["email: other@example.org", "Technical Skills", "Python", "Rust"]))
+    pdf.chmod(0o600)
+    before = snapshot(client)
+    result = client.post("/api/profile/reference-cvs/en/compare", content=b"").raise_for_status().json()
+    assert [line["state"] for line in result["lines"]] == ["conflict", "corroborated", "additional"]
+    assert snapshot(client) == before
+    assert client.post("/api/profile/reference-cvs/fr/compare", content=b"").status_code == 404

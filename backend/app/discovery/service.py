@@ -10,11 +10,24 @@ from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
 from app.database import Activity
 from app.discovery.models import Job, Search, SourceLimit
-from app.discovery.rules import canonical_url, normalize
+from app.discovery.rules import canonical_url, fold, normalize
 
 
 def event(db, message):
     db.add(Activity(message=message, created_at=datetime.now(UTC)))
+
+
+SMART_SOURCES = {"inetum", "alten", "devoteam", "sqli", "coface"}
+
+
+def provider_keyword(source, keyword):
+    if source in SMART_SOURCES:
+        generic = {"stage pfe", "stage informatique", "stage pfe informatique",
+                   "stage developpement logiciel", "software development internship",
+                   "software engineer intern", "software engineering internship"}
+        if fold(keyword) in generic:
+            return "stage" if fold(keyword).startswith("stage") else "intern"
+    return keyword
 
 
 async def fetch_source(source, cfg):
@@ -57,12 +70,17 @@ def store_job(db, source, fields):
         keys.append(
             identity & (Job.source != source) if fields["external_id"] else identity
         )
+    automated = source not in {"manual", "linkedin-manual", "indeed-manual"}
+    observed = datetime.now(UTC).replace(tzinfo=None) if automated else None
     old = db.scalar(select(Job).where(or_(*keys)).order_by(Job.id).limit(1))
     if old:
-        if source not in {"manual", "linkedin-manual", "indeed-manual"}:
+        if automated and old.source == source:
             old.skills, old.priority = fields["skills"], fields["priority"]
+            old.last_seen = observed
+            old.description = fields["description"] or old.description
+            old.published = fields["published"] or old.published
         return old, False
-    job = Job(source=source, **fields)
+    job = Job(source=source, last_seen=observed, **fields)
     db.add(job)
     db.flush()
     return job, True
@@ -166,8 +184,9 @@ class Discovery:
                         keyword=keyword, location=place, keywords=None, locations=None
                     )
                 )
+                effective = provider_keyword(source, keyword)
                 try:
-                    response = await self.fetch(source, query)
+                    response = await self.fetch(source, query.model_copy(update={"keyword": effective}))
                 except Exception:
                     response = {
                         "error": "Source worker failed or exceeded its 55-second deadline"
@@ -195,7 +214,8 @@ class Discovery:
                 batch = (
                     [item for item in pending if item[0] == source]
                     if grouped
-                    else [unit]
+                    else [candidate for candidate in pending if candidate[0] == source
+                          and candidate[2] == place and provider_keyword(source, candidate[1]) == effective]
                 )
                 for item in batch:
                     with Session(self.engine) as db, db.begin():

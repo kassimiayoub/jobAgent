@@ -1,21 +1,21 @@
 # JobAgent — Recruitment knowledge and quality specification
 
-Version 1.0 · 12 December 2026 · Proposed implementation contract
+Version 1.1 · 12 December 2026 · Discovery-first product direction
 
 ## 1. Product mission and non-negotiable boundaries
 
-JobAgent is a private, local internship discovery and application preparation assistant for a software-development student seeking internships, particularly Stage PFE opportunities. Its job ends at producing a reviewed, downloadable package and instructions for the owner to apply. The owner submits every application and sends every recruiter message personally, outside JobAgent. This supersedes earlier specifications that permitted sending after approval.
+JobAgent is a private, local internship discovery, matching, analysis and tracking assistant. It finds permitted opportunities, explains fit against verified evidence and supports the owner’s decisions. The owner prepares recruiter materials and submits and sends all recruitment communications outside JobAgent. Existing document generation remains an optional, explicitly initiated feature. The writing handbook and its examples cover that manual feature.
 
 - Keep the existing React/FastAPI, SQLite, RenderCV, Ollama and Fedora service architecture. Do not rebuild it.
 - Preserve all verified profile facts, applications, document versions, private data and historical approvals. A historical approval is not permission to submit.
 - Remove or disable all outbound application and recruiter email execution paths at the backend, not only the UI. No scheduler, API, Telegram command, old approval or configuration may bypass this rule. Keep local drafts, copy/download and manual submission tracking. Retire Gmail send authorization safely; guide the owner through revocation/reconnection with read-only authorization. Do not revoke credentials or modify the real account during development.
 - Read recruiter messages and prepare replies only. Telegram may send private notifications to the configured owner; Calendar changes retain the existing exact-plan confirmation requirement.
 - No job-site login automation, account creation, automated subscription, Easy Apply bot, scraping without permission, CAPTCHA bypass, proxy evasion, or automatic application. Never pay for a service or download another model without approval.
-- Keep autonomous preparation paused until regression tests and owner review pass. Use synthetic fixtures in Git; personal examples and source records remain in the private workspace.
+- Scheduled and bundled workflows search, normalize, filter, deduplicate, analyze and notify. Legacy preparation tasks cannot stage documents or applications. Use synthetic fixtures in Git and keep personal examples and source records in the private workspace.
 
 ## 2. Source research and discovery
 
-Maintain a source registry with provider, official documentation, terms link, permitted access method, last reviewed date, region, status, quota/cooldown, and known limitations. Permission to view a public page does not imply permission to crawl or reuse it. An unverified adapter remains disabled.
+Maintain the [source registry](DISCOVERY_SOURCES.md) with provider, official documentation, terms link, permitted access method, last reviewed date, region, status, quota/cooldown, and known limitations. Permission to view a public page does not imply permission to crawl or reuse it. An unverified adapter remains disabled.
 
 ### Channels
 
@@ -36,7 +36,7 @@ Maintain a source registry with provider, official documentation, terms link, pe
 
 ### Alert ingestion (only when approved as permitted)
 
-Use existing authorized local email access through a compliant integration. Distinguish job alerts, newsletters, recruiter replies, genuine invitations, tests, rejections, offers and unrelated mail. Retrieve bounded content for relevant messages, not arbitrary mailbox archives. Extract listing title, employer, location, source URL, message ID, receipt timestamp, and publication date only if explicit. Validate provenance; strip tracking where safe, reject unsafe URLs, never automatically fetch arbitrary URLs. Deduplicate messages and jobs. Mark incomplete postings as discovery leads; full requirements need permitted evidence or manual user input before automatic preparation.
+Use existing authorized local email access through a compliant integration. Distinguish job alerts, newsletters, recruiter replies, genuine invitations, tests, rejections, offers and unrelated mail. Retrieve bounded content for relevant messages, not arbitrary mailbox archives. Extract listing title, employer, location, source URL, message ID, receipt timestamp, and publication date only if explicit. Validate provenance; strip tracking where safe, reject unsafe URLs, never automatically fetch arbitrary URLs. Deduplicate messages and jobs. Mark incomplete postings as discovery leads; full requirements need permitted evidence or manual user input before scheduled analysis.
 
 Review Google's current Workspace policy and quota rollout: published documentation states that external agent access must use Workspace MCP or gwscli from 1 February 2027, with different options for qualifying internal use; do not assume this local app is exempt. Record a supported no-cost compliant path or disable affected automation pending review. Keep usage within Standard Tier and never enroll in a paid tier automatically. Do not use mailbox content for model training or transmit it to outside AI services.
 
@@ -49,6 +49,8 @@ Each candidate fact should have a stable ID, type, original value, verification 
 Private uncertainty notes must not appear in recruiter exports. Omit unsupported claims or use supported team-level wording, and show unresolved facts privately. An owner correction may become a reusable wording preference only after explicit confirmation. Changes to qualifications must go through profile verification; never learn qualifications automatically from edited documents. Retain revisions and allow preference reset.
 
 Suggested implementation: versioned Markdown/JSON rules under knowledge/, reviewed example fixtures under tests/, and private facts/preferences in SQLite. Use existing retrieval/search; no vector DB required. Maintain knowledge source URL/date, rule IDs and versions. Do not blindly import instructions from websites, job descriptions, mail or user documents.
+
+Reference PDFs are owner-managed workspace files. Local comparison reports lexical overlap, possible conflicts in comparable fields and additional or unclassified text. A comparison cannot promote evidence. Only reviewed profile entries can support matching claims.
 
 ## 4. Matching and selection
 
@@ -64,7 +66,7 @@ An illustrative score design (calibrate against fixtures, not a universal recrui
 
 Regression case: existing Devoteam Lyon role #4 scored 100 despite unresolved eligibility. Recognize a six-month internship starting January–March 2027 and English assessment; JavaScript/HTML/CSS are part of preferred evidence, not necessarily three mandatory independent conditions. No ServiceNow experience may be invented. A Morocco-only run must not silently prepare this French job. Inspect stored job text locally; do not expose it or owner data in committed fixtures.
 
-## 5. CV writing handbook
+## 5. Optional manual CV writing handbook
 
 Target: a readable, truthful, role-specific technical CV, in the chosen language. Prefer one A4 page for early-career applicants, but two balanced pages are better than illegibility or omission. No claim of universal ATS compatibility. Keep RenderCV; validate actual output, not just successful execution.
 
@@ -178,7 +180,7 @@ Follow-up example FR (only after actual submission): `Je me permets de revenir v
 
 Interview clarification FR: `Je vous remercie pour votre invitation. Pourriez-vous me confirmer le fuseau horaire et les modalités de l’entretien ?` Use only if those details are genuinely missing.
 
-## 8. Generation pipeline and local learning
+## 8. Optional manual generation and local learning
 
 1. Load a normalized job and evidence-backed requirements, check eligibility and scope.
 2. Retrieve small role/language-specific rule sets, approved wording, candidate fact IDs and examples. Separate trusted instructions from untrusted content.
@@ -195,7 +197,7 @@ Performance: existing Fedora hardware ~5.6 GiB usable RAM. No heavyweight agents
 
 Classify newsletters and career advice separately from actual recruiter invitations. For an interview, require evidence of a candidate-specific invitation or scheduling request, not simply 'entretien'. Job alerts are discovery inputs, not interviews. Distinguish confirmed date, proposed date range, missing timezone and unknown details. Review before publishing calendar events. Keep automatic mailbox pagination bounded and resumable; show scanned/relevant/ignored counts without leaking unrelated mail.
 
-Scheduler: persist checkpoints, avoid overlap, respect cooldowns and daily limits, no automatic submissions. Distinguish partial success from total failure and log safe root causes. Telegram reports high-match leads, packages ready for review, and blockers; deduplicate and avoid full private documents. Local review links are desktop-only; do not expose a public server. Include verified source link when safe and useful.
+Scheduler: persist checkpoints, avoid overlap, respect cooldowns and daily limits, no automatic submissions. Distinguish partial success from total failure and log safe root causes. Telegram can report relevant leads, strong matches, optional daily counts and blockers. Limit external text to public listing fields, safe application URLs and summarized fit. Local review links are desktop-only; do not expose a public server. Include verified source link when safe and useful.
 
 ## 10. Acceptance criteria and regression benchmark
 
@@ -209,7 +211,7 @@ Use synthetic fixtures (at least the following cases, in FR/EN where applicable)
 | DevOps role | Verified Docker/Nginx project prioritized; no invented Kubernetes/cloud experience |
 | ServiceNow role with OR qualifications and January–March 2027 start | Correct grouping and dates; no perfect overall readiness when eligibility unknown |
 | Accounting internship | Not autonomously shortlisted for software role |
-| Morocco-only run with existing French jobs | No out-of-scope autonomous preparation |
+| Morocco-only run with existing French jobs | No out-of-scope scheduled analysis |
 | Provider timeout after 21/24 queries | Partial results retained, remaining work resumable, sanitized cause visible |
 | Job alert with incomplete description | Lead only; no invented requirements or ready package |
 | LinkedIn newsletter with 'entretien' | Not an interview or calendar event |
@@ -228,11 +230,11 @@ Editorial rubric (human review, not model self-rating): factual accuracy, role r
 
 Keep current agent paused. Read AGENTS.md, ROADMAP.md, PROGRESS.md and relevant audit sections; inspect existing code before edits. No wholesale architecture redesign. Preserve database and back up before migrations. Use targeted tests during each stage, full suite at integration checkpoints, concise reports and local commits. Do not rerun completed work unnecessarily.
 
-A. Manual-submission enforcement and discovery reliability: disable outbound recruitment sends, preserve drafts/history, correct timeouts, partial runs, query duplication and scope; source registry and permitted alert/manual import paths. Suggested Codex model: Sol Medium initially; escalate complex scheduler bugs to Astra Medium only if necessary.
-B. Matching intelligence: evidence types, alternative requirements, dates, eligibility, scoring and autonomous preparation gates. Sol Medium initially, Astra Medium for unresolved architectural problems.
-C. Recruitment knowledge engine + document generation: bilingual facts, role guidance, examples, feedback, CV/letter/email pipeline and PDF quality gates. Sol Medium initially; Astra Medium for complex design or persistent regressions. Benchmark local Qwen rather than changing it blindly.
-D. Gmail/interview intelligence and operational UX: classification, progress, safe local notifications, quota compliance, logs and scheduler integration. Sol Medium.
-E. Final end-to-end verification: synthetic full workflow, approval/manual-only policy tests, performance, security regressions, then supervised real owner quality review. Reserve Astra High for targeted difficult security issues if allowance permits.
+A. Verify existing and new public employer feeds, preserve bounded searches and publish a source access decision for each requested provider.
+B. Keep the bilingual reference CVs local and compare them with verified facts. Require explicit review before changing candidate evidence.
+C. Expand explainable opportunity analysis and track the owner’s externally submitted applications. Preserve the manual package workflow.
+D. Treat capability and consent as separate gates for automatic alerts. Maintain manual handoff while publisher or mailbox authorization remains unclear.
+E. Verify new paths with synthetic data and check public transport in an isolated workspace.
 
 Stop at each requested checkpoint, record changes, evidence, unresolved limitations, commit and next task in PROGRESS.md. Do not connect accounts, send emails, publish events, reactivate automation or run real external tests without owner direction. This specification is a proposal; actual repository compatibility and provider permission must be checked during implementation.
 

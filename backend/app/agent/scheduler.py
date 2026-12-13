@@ -21,7 +21,7 @@ def allowed(policy, task, scheduled):
         return False
     if policy.mode == "manual" and scheduled:
         return False
-    return task != "preparation" or policy.mode != "assisted"
+    return task != "preparation"
 
 
 HISTORY_LIMIT = 500

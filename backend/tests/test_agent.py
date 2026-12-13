@@ -58,7 +58,7 @@ def test_review_workflow(client, monkeypatch):
         "wording_en": "Implemented request validation for a REST API in Python.",
     })
     configure(c, mode="autonomous", presets=[preset(c)], minimum_score=1, language="en",
-              analysis_limit=1, daily_packages=1)
+              analysis_limit=1, daily_packages=1, enabled_tasks=["discovery", "analysis", "preparation"])
     calls = []
     async def fetch(*args):
         calls.append(1)
@@ -72,16 +72,14 @@ def test_review_workflow(client, monkeypatch):
     control(c, "start")
     run = wait(c, launch(c, "workflow"))
     assert run["status"] == "completed", run
-    assert run["counts"] == {"discovered": 2, "analyzed": 1, "prepared": 1}
+    assert run["counts"] == {"discovered": 2, "analyzed": 1}
     assert calls == [1]
     wait(c, launch(c, "analysis"))
-    assert wait(c, launch(c, "preparation"))["counts"] == {}
+    assert c.post(BASE + "/run", json={"task": "preparation"}).status_code == 409
     with Session(c.app.state.engine) as db:
-        app = db.scalars(select(Application)).one()
-        assert app.status == "awaiting_approval" and app.approval is None and app.submitted is None
-        assert app.review_digest and app.cv_id and app.letter_id and app.email_id
-        assert db.scalar(select(func.count(Document.id))) == 3
-    assert status(c)["totals"]["prepared"] == status(c)["pending"] == 1
+        assert db.scalar(select(func.count(Application.id))) == 0
+        assert db.scalar(select(func.count(Document.id))) == 0
+    assert status(c)["totals"]["prepared"] == status(c)["pending"] == 0
 
 
 def test_scheduler_controls_and_cooldown(client):

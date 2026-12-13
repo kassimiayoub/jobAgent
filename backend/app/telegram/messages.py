@@ -1,8 +1,9 @@
 """Bounded event summaries. Never include profile fields, email bodies or document text."""
 
 import os
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
+from urllib.parse import urlsplit, urlunsplit
 
 from sqlalchemy import String, cast, exists, func, literal, select
 
@@ -10,18 +11,19 @@ from app.applications.models import Application
 from app.calendar.models import Interview
 from app.database import Activity
 from app.discovery.models import Job
-from app.discovery.rules import freshness
+from app.discovery.rules import freshness, safe_url
 from app.gmail.models import Mailbox, Message
 from app.telegram.models import Delivery
 
 LOCAL = "http://127.0.0.1:" + ("8000" if os.getenv("JOBAGENT_PRODUCTION") == "1" else "5173")
 CATEGORY_BY_PREFIX = {
-    "job": "jobs", "match": "high_match", "prepared": "packages", "approval": "packages",
+    "digest": "daily_summary", "job": "jobs", "match": "high_match", "prepared": "packages", "approval": "packages",
     "recruiter": "recruiters", "invitation": "invitations", "reminder": "reminders",
     "error": "errors", "ai": "errors", "gmail": "errors",
 }
 CATEGORIES = {
     "jobs": "Relevant new internships",
+    "daily_summary": "Daily newly published internship summary",
     "high_match": "High-match internships",
     "packages": "Prepared and awaiting-approval packages",
     "recruiters": "Recruiter responses",
@@ -43,6 +45,30 @@ def opportunity(job):
     if job.match_score is not None:
         values.append(f"Match {job.match_score}/100")
     return " · ".join(filter(None, values))
+
+
+def public_application(job):
+    if job.source in {"manual", "linkedin-manual", "indeed-manual", "hellowork"} or not safe_url(job.url):
+        return ""
+    parts = urlsplit(job.url)
+    if parts.hostname not in {"jobs.smartrecruiters.com", "jobs.lever.co", "boards.greenhouse.io", "job-boards.greenhouse.io"}:
+        return ""
+    return "Application: " + urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))
+
+
+def analysis_hint(job):
+    analysis = job.analysis or {}
+    matches = len(analysis.get("matching", []))
+    gaps = len(analysis.get("required_gaps", []))
+    posted = set(analysis.get("required_skills", []))
+    review = [clean(label, 60) for label in analysis.get("required_gaps", []) if label in posted][:3]
+    counts = f"{matches} matching verified skills · {gaps} mandatory skills to check"
+    return counts + (" · Review posting requirements: " + ", ".join(review) if review else "") if analysis else ""
+
+
+def job_notification(label, job):
+    return "\n".join(filter(None, (label, opportunity(job), analysis_hint(job),
+                                    public_application(job), f"Review: {LOCAL}/jobs/{job.id}")))
 
 
 def interview_when(row):
@@ -87,17 +113,31 @@ def notification_events(db, cfg, cursor, now, gmail_owner, match_error, scope=No
     jobs = db.scalars(select(Job).where(Job.id > scans["jobs"]).order_by(Job.id).limit(35))
     for job in jobs:
         scans["jobs"] = job.id
-        if "jobs" in settings and job.priority > 0 and job.state != "dismissed" and freshness(job.published) != "stale":
-            result.append((f"job:{job.id}", f"New relevant internship\n{opportunity(job)}\nReview: {LOCAL}/jobs/{job.id}"))
+        if "jobs" in settings and job.priority > 0 and job.state != "dismissed" and not job.unavailable and freshness(job.published) != "stale":
+            result.append((f"job:{job.id}", job_notification("New relevant internship", job)))
 
     if "high_match" in settings:
         key = literal("match:") + cast(Job.id, String)
         jobs = db.scalars(select(Job).where(
-            Job.priority > 0, Job.state != "dismissed", Job.match_score >= cfg.minimum_score,
+            Job.priority > 0, Job.state != "dismissed", ~Job.unavailable, Job.match_score >= cfg.minimum_score,
             ~taken(cfg.owner, key),
-        ).order_by(Job.id).limit(12))
+        ).order_by(Job.last_seen.desc(), Job.id).limit(12))
         for job in jobs:
-            result.append((f"match:{job.id}", f"High-match internship\n{opportunity(job)}\nReview: {LOCAL}/jobs/{job.id}"))
+            if freshness(job.published) != "stale":
+                result.append((f"match:{job.id}", job_notification("High-match internship", job)))
+
+    if "daily_summary" in settings:
+        local = datetime.fromtimestamp(now, ZoneInfo("Africa/Casablanca"))
+        day = local.date() - timedelta(days=1)
+        key = f"digest:{day.isoformat()}"
+        if not db.scalar(select(taken(cfg.owner, key))):
+            relevant, strong = db.execute(select(
+                func.count(Job.id), func.count(Job.id).filter(Job.match_score >= cfg.minimum_score),
+            ).where(Job.published == day, Job.priority > 0, ~Job.unavailable, Job.state != "dismissed")).one()
+            if relevant:
+                result.append((key, f"Internships published {day.isoformat()}\n"
+                                     f"{relevant} relevant listings · {strong} strong matches\n"
+                                     f"Review: {LOCAL}/discovery"))
 
     if "packages" in settings:
         for status, prefix, label in (

@@ -26,7 +26,7 @@ class Policy(BaseModel):
     language: Literal["fr", "en"] = "fr"
     template: Literal["engineeringresumes", "engineeringresumes-compact"] = "engineeringresumes"
     intervals: dict[str, int] = Field(default_factory=lambda: INTERVALS.copy())
-    enabled_tasks: set[str] = Field(default_factory=lambda: {"discovery", "analysis", "preparation"})
+    enabled_tasks: set[str] = Field(default_factory=lambda: {"discovery", "analysis", "notifications"})
 
     @field_validator("intervals")
     @classmethod
@@ -40,7 +40,7 @@ class Policy(BaseModel):
     def known_tasks(cls, value):
         if value - INTERVALS.keys():
             raise ValueError("Unknown schedule.")
-        return value
+        return value - {"preparation"}
 
     @field_validator("timezone")
     @classmethod

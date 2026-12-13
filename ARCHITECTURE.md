@@ -75,7 +75,9 @@ Telegram is an opt-in asynchronous long-poll task in the existing FastAPI proces
 
 One asynchronous executor in the FastAPI lifespan owns a workspace file lock. SQLite stores the owner policy, per-task clocks and execution journal. An event wakes the executor for owner commands or the next deadline. Claims and control changes use immediate transactions. A second backend cannot recover or execute another process’s active work. Queued work survives restart. Interrupted runs retain counts and scheduled work becomes eligible again. Missed intervals coalesce and independent integrations retain their own access permissions.
 
-An allowlist calls discovery, matching, document generation, recruiter inbox synchronization, Calendar reads and Telegram collection. The worker has no action for approving a package, sending Gmail, submitting an application or publishing a calendar change. Existing locks serialize inference and PDF rendering. Each application is assembled in one transaction after rechecking the shortlist, evidence, source revision, daily budget and selected versions. An immutable application history event accounts for the daily quota. Partial renders can be reused on retry. Package creation and the prepared counter commit together.
+An allowlist calls discovery, matching, recruiter inbox synchronization, Calendar reads and Telegram collection. The scheduler has no document preparation path. Legacy preparation policies are ignored and queued legacy tasks end as skipped. Manual CV Studio and application package controls retain their version and approval checks. A separate revision-bound action records applications the owner already submitted with external materials.
+
+Discovery keeps the last successful provider observation on the job row and preserves explicit owner-reported unavailability. No missing result in a bounded query constitutes closure. Reference comparisons use fixed owner-only paths and the bounded Poppler parser. They do not write to the profile or contact a remote service.
 
 ## Fedora production runtime
 
