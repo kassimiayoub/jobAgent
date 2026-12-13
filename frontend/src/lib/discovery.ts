@@ -42,10 +42,13 @@ export type Listing = {
   jooble_url?: string | null
   jooble_origin?: string | null
   jooble_updated?: string | null
+  jooble_updated_local?: boolean
+  duplicate_candidates?: { id: number; title: string; location: string; source: string;
+    reason: string; status: "possible" | "confirmed" | "separate" }[]
   description_is_snippet?: boolean
   availability?: "unavailable" | "stale" | "incomplete" | "provider_seen" | "unverified"
   freshness: "recent" | "stale" | "unknown"
-  relevance: "relevant" | "irrelevant" | "uncertain"
+  relevance: "relevant" | "potential" | "irrelevant" | "uncertain" | "not_internship"
   match_score?: number | null
   analysis?: Analysis | null
   analysis_state?: "current" | "stale" | "pending"
@@ -81,6 +84,10 @@ export type Run = {
     rejections?: Record<string, number>
     error?: string
     deferred?: string
+    deferred_until?: number
+    relevant?: number
+    potential?: number
+    incomplete?: number
     pages?: number
     next_offset?: number
     limit_reason?: string

@@ -233,3 +233,23 @@ def test_jooble_snippet_notifies_once_without_claiming_a_strong_match(client, co
     assert delivery.key == f"job:{key}"
     assert "Jooble Morocco" in delivery.message and "https://ma.jooble.org/jdp/8306" in delivery.message
     assert "provider excerpt" in delivery.message.lower() and "Publication date unknown" in delivery.message
+    assert "98/100" not in delivery.message
+
+
+def test_linked_duplicate_records_share_new_opportunity_notification(client, configured):
+    from app.discovery.models import DuplicateReview
+
+    worker, _ = configured
+    config = worker.config()
+    with write(worker.engine) as db:
+        worker.cursor(db, config.owner)
+    first = job(client, "Software Developer Intern")
+    second = job(client, "Software Developer Intern — Platform")
+    assert first != second
+    with write(worker.engine) as db:
+        db.add(DuplicateReview(first_id=first, second_id=second, same_opportunity=True))
+    worker.collect(config)
+    worker.collect(config)
+    with Session(worker.engine) as db:
+        keys = list(db.scalars(select(Delivery.key)))
+    assert keys == [f"job:{first}"]

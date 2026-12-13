@@ -7,14 +7,15 @@ from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field, HttpUrl, field_validator
-from sqlalchemy import case, func, or_, select, text
+from sqlalchemy import case, false, func, or_, select, text, true
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.agent.models import Control, Policy
 from app.discovery import jooble
+from app.discovery.duplicates import suggestions
 from app.discovery.enrichment import Enrichment, apply_owner_enrichment
-from app.discovery.models import Job, SavedSearch, Search, SourceLimit
+from app.discovery.models import DuplicateReview, Job, SavedSearch, Search, SourceLimit
 from app.profile.store import verified_entries
 from app.discovery.rules import (
     Config,
@@ -26,6 +27,7 @@ from app.discovery.rules import (
     default_age,
     freshness,
     relevance_priority,
+    relevance_label,
     preferences,
     safe_url,
 )
@@ -66,12 +68,14 @@ def brief(job):
         "last_verified": job.last_seen.replace(tzinfo=UTC) if job.last_seen else None,
         "jooble_url": job.jooble_url,
         "jooble_origin": job.jooble_origin,
-        "jooble_updated": job.jooble_updated.replace(tzinfo=UTC) if job.jooble_updated else None,
+        "jooble_updated": (job.jooble_updated.replace(tzinfo=None if job.jooble_updated_local else UTC)
+                           if job.jooble_updated else None),
+        "jooble_updated_local": job.jooble_updated_local,
         "description_is_snippet": job.description_is_snippet,
         "availability": ("unavailable" if job.unavailable else "stale" if freshness(job.published) == "stale"
                          else "incomplete" if not job.has_description or job.description_is_snippet else
                          "provider_seen" if job.last_seen else "unverified"),
-        "relevance": "relevant" if job.priority > 0 else "irrelevant" if job.priority < 0 else "uncertain",
+        "relevance": relevance_label(job.priority),
     }
 
 
@@ -247,6 +251,11 @@ def enqueue(config: Config, request: Request, *, resume=False, search_id=None):
                 row = Search(started=datetime.now(UTC), config=config.model_dump(), reports=[], status="running")
                 db.add(row)
             else:
+                waiting = {(r["source"], r["keyword"], r["location"]): r for r in row.reports}
+                unfinished = [waiting.get(unit, {}) for unit in config.combinations()
+                              if unit not in waiting or "next_offset" in waiting[unit]]
+                if resume and unfinished and all(r.get("deferred_until", 0) > datetime.now(UTC).timestamp() for r in unfinished):
+                    return {"id": row.id, "deferred_until": min(r["deferred_until"] for r in unfinished)}
                 row.status = "running"
             initial = sum(report["added"] for report in row.reports)
             db.flush()
@@ -333,7 +342,7 @@ def stats(request: Request):
                                                         "indeed-manual": "Indeed · manual"}.get(source, source)),
                          "count": count} for source, count in source_counts],
             "strong": db.scalar(select(func.count(Job.id)).where(
-                available, Job.priority > 0, ~Job.description_is_snippet, Job.analysis_version == VERSION, Job.analysis_stale_reason.is_(None), Job.match_score >= policy.minimum_score,
+                available, Job.priority >= 4, ~Job.description_is_snippet, Job.analysis_version == VERSION, Job.analysis_stale_reason.is_(None), Job.match_score >= policy.minimum_score,
                 func.coalesce(func.json_array_length(Job.analysis["required_gaps"]), 0) == 0, *([recent] if age else []),
             )),
             "review": db.scalar(select(func.count(Job.id)).where(available, Job.priority >= 0, or_(
@@ -365,7 +374,11 @@ def jobs(
     q: str = Query("", max_length=150),
     location: str = Query("", max_length=150),
     state: Literal["all", "discovered", "shortlisted", "dismissed"] = "all",
-    relevance: Literal["all", "relevant", "irrelevant", "uncertain"] = "all",
+    relevance: Literal["all", "useful", "relevant", "potential", "irrelevant", "uncertain", "not_internship"] = "all",
+    source: str = Query("", max_length=50),
+    date_status: Literal["all", "recent", "unknown", "stale"] = "all",
+    completeness: Literal["all", "full", "incomplete"] = "all",
+    analysis_state: Literal["all", "current", "stale", "pending"] = "all",
     sort: Literal["match_score", "priority", "published", "company", "recent"] = "priority",
     page: int = Query(1, ge=1),
     size: int = Query(15, ge=1, le=50),
@@ -383,7 +396,25 @@ def jobs(
     if state != "all":
         stmt = stmt.where(Job.state == state)
     if relevance != "all":
-        stmt = stmt.where({"relevant": Job.priority > 0, "irrelevant": Job.priority < 0, "uncertain": Job.priority == 0}[relevance])
+        stmt = stmt.where({
+            "useful": (Job.priority > 0) & ((Job.state != "dismissed") & ~Job.unavailable if state == "all" else true()),
+            "relevant": Job.priority >= 4, "potential": Job.priority.between(1, 3),
+            "irrelevant": Job.priority == -1, "not_internship": Job.priority == -2, "uncertain": Job.priority == 0,
+        }[relevance])
+    if source:
+        stmt = stmt.where(or_(Job.source == source, Job.jooble_url.is_not(None)) if source == jooble.SOURCE else Job.source == source)
+    if completeness != "all":
+        incomplete = Job.description_is_snippet | ~Job.has_description
+        stmt = stmt.where(incomplete if completeness == "incomplete" else ~incomplete)
+    if date_status != "all":
+        days = default_age()
+        dated = Job.published.is_not(None)
+        stale = (Job.published < datetime.now(UTC).date() - timedelta(days=days)) if days else false()
+        stmt = stmt.where({"recent": dated & ~stale, "unknown": ~dated, "stale": stale}[date_status])
+    if analysis_state != "all":
+        present = or_(Job.analysis_version.is_not(None), Job.match_score.is_not(None))
+        current = (Job.analysis_version == VERSION) & Job.analysis_stale_reason.is_(None)
+        stmt = stmt.where({"current": current, "stale": present & ~func.coalesce(current, False), "pending": ~present}[analysis_state])
     geography = case(*((func.matches_location(region, Job.location), place)
                        for place, region in enumerate(("Morocco", "France", "Remote"))), else_=3)
     order = {
@@ -397,7 +428,8 @@ def jobs(
     if days := default_age():
         recent &= Job.published >= datetime.now(UTC).date() - timedelta(days=days)
     current_score = case(((Job.analysis_version == VERSION) & Job.analysis_stale_reason.is_(None), Job.match_score))
-    columns = (recent.desc(), (Job.priority > 0).desc(), geography, order, Job.published.desc()) if sort == "priority" else (
+    columns = (recent.desc(), (Job.priority > 0).desc(), geography, Job.published.is_(None),
+               order, Job.published.desc()) if sort == "priority" else (
         (recent.desc(), current_score.desc()) if sort == "match_score" else (order,)
     )
     with Session(request.app.state.engine) as db:
@@ -429,6 +461,7 @@ def detail(key: int, request: Request):
             "previous_analysis": job.analysis if payload["analysis_state"] == "stale" else job.previous_analysis,
             "description": job.description,
             "original_description": job.original_description,
+            "duplicate_candidates": suggestions(db, job),
         }
 
 
@@ -442,6 +475,24 @@ def enrich(key: int, data: Enrichment, request: Request):
         apply_owner_enrichment(job, data)
         event(db, "Opportunity enriched with owner-reviewed information")
         return {"id": job.id}
+
+
+class DuplicateDecision(BaseModel):
+    job_id: int = Field(gt=0)
+    same_opportunity: bool
+
+
+@router.post("/jobs/{key}/duplicate-review")
+def review_duplicate(key: int, decision: DuplicateDecision, request: Request):
+    with Session(request.app.state.engine) as db, db.begin():
+        db.execute(text("BEGIN IMMEDIATE"))
+        job = db.get(Job, key)
+        if not job or decision.job_id not in {row["id"] for row in suggestions(db, job)}:
+            raise HTTPException(409, "Review the current duplicate candidates before saving")
+        first, second = sorted((key, decision.job_id))
+        db.merge(DuplicateReview(first_id=first, second_id=second, same_opportunity=decision.same_opportunity))
+        event(db, "Opportunity duplicate review saved")
+        return {"id": key}
 
 
 class Availability(BaseModel):

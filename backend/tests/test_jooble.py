@@ -179,6 +179,7 @@ def test_rate_limit_preserves_cursor_and_deduplicates_after_resuming(client, cre
 
 def test_cross_source_dedup_preserves_owner_decision_and_provenance(client, credential):
     row = jooble.parse_response({"jobs": [RESULT], "totalCount": 1}, KEY, 1)["rows"][0]
+    row["job_url_direct"] = ROW["job_url"]
 
     async def fake(source, _):
         return {"rows": [ROW] if source == "scalian" else [row]}

@@ -1,5 +1,5 @@
 from datetime import date, datetime
-from sqlalchemy import CheckConstraint, JSON, Index, Text, UniqueConstraint, func, text
+from sqlalchemy import CheckConstraint, ForeignKey, JSON, Index, Text, UniqueConstraint, func, text
 from sqlalchemy.orm import Mapped, column_property, mapped_column
 from app.database import Base
 
@@ -38,6 +38,7 @@ class Job(Base):
     jooble_url: Mapped[str | None]
     jooble_origin: Mapped[str | None]
     jooble_updated: Mapped[datetime | None]
+    jooble_updated_local: Mapped[bool] = mapped_column(server_default=text("0"))
     description_is_snippet: Mapped[bool] = mapped_column(server_default=text("0"))
     unavailable: Mapped[bool] = mapped_column(server_default=text("0"))
     has_description = column_property(func.length(func.trim(description)) > 0)
@@ -85,3 +86,12 @@ class JoobleUsage(Base):
 
     day: Mapped[date] = mapped_column(primary_key=True)
     requests: Mapped[int]
+
+
+class DuplicateReview(Base):
+    __tablename__ = "job_duplicate_review"
+    __table_args__ = (CheckConstraint("first_id < second_id", name="ck_job_review_order"),)
+
+    first_id: Mapped[int] = mapped_column(ForeignKey("discovered_job.id"), primary_key=True)
+    second_id: Mapped[int] = mapped_column(ForeignKey("discovered_job.id"), primary_key=True, index=True)
+    same_opportunity: Mapped[bool]

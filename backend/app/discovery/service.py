@@ -11,9 +11,11 @@ from sqlalchemy import or_, select, text, update
 from sqlalchemy.orm import Session
 from app.database import Activity
 from app.discovery import jooble
+from app.discovery.duplicates import TRUSTED_SOURCES, canonical_employer, employer_name
+from app.discovery.enrichment import workday_reference
 from app.discovery.models import Job, JoobleUsage, Search, SourceLimit
 from app.discovery.rules import (
-    COUNTRIES, FIXED_FEEDS, SMART_TENANTS, Config, canonical_url, fold, job_identity, moroccan_city_aliases, normalize,
+    COUNTRIES, FIXED_FEEDS, SMART_TENANTS, Config, canonical_url, fold, normalize,
 )
 
 
@@ -79,18 +81,25 @@ def store_job(db, source, fields):
         canonical_url(fields["listing_url"]),
     }
     keys = [Job.canonical_url.in_(links), Job.listing_url.in_(links)]
+    if source != jooble.SOURCE:
+        keys.append(Job.employer_canonical == canonical_employer(fields["url"]))
     if fields["external_id"]:
         keys.append((Job.source == source) & (Job.external_id == fields["external_id"]))
-    if fields["company"]:
-        identity = Job.identity == fields["identity"]
-        keys.append(identity & (Job.source != source) if fields["external_id"] else identity)
-        # Compare a known Moroccan city with or without its country suffix.
-        aliases = moroccan_city_aliases(fields["location"])
-        if aliases:
-            other_source = Job.source != source if source == jooble.SOURCE else Job.source == jooble.SOURCE
-            keys.append(other_source & Job.identity.in_(
-                [job_identity(fields["title"], fields["company"], alias) for alias in aliases]
-            ))
+    reference = fields.get("requisition")
+    if source in TRUSTED_SOURCES:
+        fields = fields | {
+            "employer_url": fields["url"], "employer_canonical": canonical_employer(fields["url"]),
+            "requisition": reference or workday_reference(fields["url"]) or
+                           (fields["external_id"] if source in SMART_TENANTS else None),
+            "description_source": source,
+        }
+        reference = fields["requisition"]
+    if employer_key := fields.get("employer_canonical"):
+        keys.append(Job.employer_canonical == employer_key)
+    if reference and fields["company"]:
+        for candidate in db.scalars(select(Job).where(Job.requisition == reference).limit(20)):
+            if employer_name(candidate.company) == employer_name(fields["company"]):
+                keys.append(Job.id == candidate.id)
     automated = source not in {"manual", "linkedin-manual", "indeed-manual"}
     observed = datetime.now(UTC).replace(tzinfo=None) if automated else None
     old = db.scalar(select(Job).where(or_(*keys)).order_by(Job.id).limit(1))
@@ -98,7 +107,9 @@ def store_job(db, source, fields):
         if fields.get("jooble_url"):
             old.jooble_url = fields["jooble_url"]
             old.jooble_origin = fields["jooble_origin"] or old.jooble_origin
-            old.jooble_updated = fields["jooble_updated"] or old.jooble_updated
+            if fields["jooble_updated"]:
+                old.jooble_updated = fields["jooble_updated"]
+                old.jooble_updated_local = fields.get("jooble_updated_local", False)
         if automated and old.source == source:
             old.last_seen = observed
             if old.description_source != "owner" and (source != jooble.SOURCE or old.description_is_snippet):
@@ -108,6 +119,16 @@ def store_job(db, source, fields):
 
             if not old.enriched_at:
                 old.published = fields["published"] or old.published
+        if source in TRUSTED_SOURCES and old.description_is_snippet and fields["description"]:
+            old.description = fields["description"]
+            old.description_source = source
+            old.description_is_snippet = False
+            old.employer_url = fields["url"]
+            old.employer_canonical = fields["employer_canonical"]
+            old.requisition = reference or old.requisition
+            old.published = fields["published"] or old.published
+            old.last_seen = observed
+            old.priority, old.skills = fields["priority"], fields["skills"]
         return old, False
     job = Job(source=source, last_seen=observed, discovered_at=datetime.now(UTC).replace(tzinfo=None), **fields)
     db.add(job)
@@ -132,11 +153,13 @@ def record_batch(db, run, source, cfg, response, skills, found):
     report["rejections"] = dict(report["rejections"])
     report.pop("next_offset", None)
     report.pop("deferred", None)
+    report.pop("deferred_until", None)
     report.pop("error", None)
     keep_ids = source == jooble.SOURCE or "next_offset" in response or previous and "job_ids" in previous
     job_ids = set(report.get("job_ids", []))
     if response.get("deferred"):
         report["deferred"] = response["deferred"]
+        report["deferred_until"] = response["available"]
         report["next_offset"] = previous.get("next_offset", 0) if previous else 0
     elif response.get("run_limit"):
         report["limit_reason"] = "Jooble request budget for this search reached"
@@ -154,6 +177,10 @@ def record_batch(db, run, source, cfg, response, skills, found):
             if fields is None:
                 report["filtered"] += 1
                 continue
+            if source == jooble.SOURCE and len(job_ids) >= cfg.limit:
+                report["filtered"] += 1
+                report["rejections"]["accepted_limit"] = report["rejections"].get("accepted_limit", 0) + 1
+                continue
             job, created = store_job(db, source, fields)
             if keep_ids and job.id in job_ids:
                 report["filtered"] += 1
@@ -163,10 +190,15 @@ def record_batch(db, run, source, cfg, response, skills, found):
             if job.id not in found:
                 found.add(job.id)
                 report["distinct"] += 1
+                if source == jooble.SOURCE:
+                    bucket = "relevant" if job.priority >= 4 else "potential"
+                    report[bucket] = report.get(bucket, 0) + 1
+                    if job.description_is_snippet or not job.description:
+                        report["incomplete"] = report.get("incomplete", 0) + 1
             report["added" if created else "existing"] += 1
             if not created:
                 report["rejections"]["duplicate"] = report["rejections"].get("duplicate", 0) + 1
-            if len(job_ids) >= cfg.limit:
+            if source != jooble.SOURCE and len(job_ids) >= cfg.limit:
                 break
         if keep_ids:
             report["pages"] = report.get("pages", 0) + 1
@@ -179,6 +211,8 @@ def record_batch(db, run, source, cfg, response, skills, found):
                     report["limit_reason"] = "Provider page budget reached"
             if response.get("limited"):
                 report["limit_reason"] = "Source returned its supported result limit"
+        elif source == jooble.SOURCE and (response.get("next_offset") or report["rejections"].get("accepted_limit")):
+            report["limit_reason"] = "Accepted-match limit reached; additional provider coverage remains"
     run.reports = [*(item for item in run.reports if report_key(item) != unit), report]
     return report
 

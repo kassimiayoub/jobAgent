@@ -1,6 +1,6 @@
 # JobAgent — Recruitment knowledge and quality specification
 
-Version 1.4 · 13 December 2026 · Discovery-first product direction
+Version 1.5 · 13 December 2026 · Discovery-first product direction
 
 ## 1. Product mission and non-negotiable boundaries
 
@@ -32,7 +32,8 @@ Maintain the [source registry](DISCOVERY_SOURCES.md) with provider, official doc
 - Default age 30 days; distinguish unknown dates, stale records and confirmed closures. Do not infer publication date from email receipt. Preserve historical records.
 - Fetch each provider feed once per appropriate cache window where permitted, then filter locally. Canonicalize equivalent queries. Respect rate limits, Retry-After, timeouts and bounded backoff.
 - Save partial results, persist unfinished work and resume at a checkpoint. Distinguish completion, partial completion, owner cancellation, timeout, cooldown, rate limiting and provider failure. Report sanitized root cause; do not turn all failures into a generic 503.
-- Deduplicate by provider ID, canonical URL, and conservative cross-source title/company/location evidence; keep provenance. Do not merge uncertain duplicates automatically.
+- Confirm duplicates using provider ID, canonical employer URL or employer-scoped requisition. Use normalized title, employer and location to surface review candidates. Historical confirmations preserve records, application history and source provenance.
+- An owner can attach a public employer URL, confirmed metadata and complete text to the existing opportunity. Only authorized employer feeds may automatically add richer text. Never retrieve arbitrary linked destinations.
 - Search scope must carry through ranking and preparation. Cross-location fallback is opt-in, visible and off by default. Existing out-of-scope jobs remain manually accessible.
 
 ### Alert ingestion (only when approved as permitted)

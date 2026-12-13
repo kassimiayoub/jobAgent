@@ -92,7 +92,8 @@ export function JobDetails({ id }: { id: string }) {
           <div><dt>Published</dt><dd>{job.published ?? "Date unavailable"}</dd></div>
           <div><dt>Source</dt><dd>{sourceName(job.source)}</dd></div>
           <div><dt>Last seen in source</dt><dd>{job.last_verified ? new Date(job.last_verified).toLocaleDateString() : "Unverified"}</dd></div>
-          {job.jooble_updated && <div><dt>Updated by Jooble</dt><dd>{new Date(job.jooble_updated).toLocaleString()}</dd></div>}
+          {job.jooble_updated && <div><dt>Updated by Jooble</dt><dd>{job.jooble_updated_local
+            ? job.jooble_updated.replace("T", " ") + " · timezone unspecified" : new Date(job.jooble_updated).toLocaleString()}</dd></div>}
           {job.jooble_origin && <div><dt>Original source reported by Jooble</dt><dd>{job.jooble_origin}</dd></div>}
           {job.requisition && <div><dt>Employer reference</dt><dd>{job.requisition}</dd></div>}
           {job.duration_months && <div><dt>Confirmed duration</dt><dd>{job.duration_months} months</dd></div>}
@@ -121,6 +122,22 @@ export function JobDetails({ id }: { id: string }) {
       </Card>
 
       <OpportunityEnrichment job={job} />
+      {!!job.duplicate_candidates?.length && <Card className="panel">
+        <SectionHeader title="Duplicate review" description="Link records for notification deduplication. Each record keeps its application history and decisions." />
+        <ul className="evidence-list">{job.duplicate_candidates.map(candidate => <li key={candidate.id}>
+          <Link to={"/jobs/" + candidate.id}>{candidate.title}</Link>
+          <p>{sourceName(candidate.source)} · {candidate.location} · {candidate.reason}</p>
+          <div className="toolbar"><Badge>{candidate.status === "confirmed" ? "Same opportunity" :
+            candidate.status === "separate" ? "Kept separate" : "Possible duplicate"}</Badge>
+            {candidate.status !== "confirmed" && <button disabled={action.isPending} onClick={() => action.mutate({
+              path: "/jobs/" + id + "/duplicate-review", body: { job_id: candidate.id, same_opportunity: true },
+            })}>Confirm same opportunity</button>}
+            {candidate.status !== "separate" && <button disabled={action.isPending} onClick={() => action.mutate({
+              path: "/jobs/" + id + "/duplicate-review", body: { job_id: candidate.id, same_opportunity: false },
+            })}>Keep separate</button>}
+          </div>
+        </li>)}</ul>
+      </Card>}
       {analysis && <nav aria-label="Opportunity sections" className="section-links">
         {sectionLinks.map(([key, label]) => <a href={"#" + key} key={key}>{label}</a>)}
       </nav>}
@@ -519,6 +536,8 @@ function ManualImport({ expanded = false }: { expanded?: boolean }) {
 
 const rejectionLabels: Record<string, string> = {
   restricted_origin: "restricted original sources",
+  insufficient_relevance: "without enough software relevance",
+  accepted_limit: "over the accepted-match limit",
   missing_fields: "missing title, employer or valid link",
   contract: "contract mismatch",
   location: "outside selected geography",
@@ -572,6 +591,9 @@ function RunSources({ run }: { run: Run }) {
                     ? "Source returned zero listings"
                     : `${r.seen} examined · ${r.added} new · ${r.existing} existing · ${r.filtered} filtered`)}
                 {r.pages ? ` · ${r.pages} provider pages` : ""}
+                {r.relevant !== undefined || r.potential !== undefined
+                  ? ` · ${r.relevant ?? 0} relevant · ${r.potential ?? 0} potential · ${r.incomplete ?? 0} incomplete` : ""}
+                {r.deferred_until && ` · Resumes after ${new Date(r.deferred_until * 1000).toLocaleString()}`}
                 {r.next_offset != null ? " · More results queued" : ""}
                 {r.limit_reason ? ` · ${r.limit_reason}` : ""}
               </p>
@@ -611,7 +633,8 @@ function ListingStatus({ job }: { job: Listing }) {
     job.state === "shortlisted" ? "success" : "neutral"}>{
       job.availability === "unavailable" || job.availability === "incomplete" || job.availability === "stale" ? availabilityLabels[job.availability] :
       job.state === "shortlisted" ? "Shortlisted" : job.state === "dismissed" ? "Dismissed" :
-      job.relevance === "uncertain" ? "Needs relevance review" : job.relevance === "irrelevant" ? "Irrelevant" : "Discovered"
+      job.relevance === "uncertain" ? "Needs information" : job.relevance === "irrelevant" ? "Irrelevant" :
+      job.relevance === "not_internship" ? "Not an internship" : job.relevance === "potential" ? "Potential" : "Relevant"
   }</Badge>
 }
 
@@ -645,7 +668,7 @@ export function Discovery() {
   const [page, setPage] = useState(1),
     [historyPage, setHistory] = useState(1)
   const [view, setView] = useState<"table" | "cards">("table")
-  const [filters, setFilters] = useState({ q: "", location: "", state: "all", relevance: "all", sort: routeParams.get("sort") === "match_score" ? "match_score" : "priority" })
+  const [filters, setFilters] = useState({ q: "", location: "", state: "all", relevance: "useful", source: "", date_status: "all", completeness: "all", analysis_state: "all", sort: routeParams.get("sort") === "match_score" ? "match_score" : "priority" })
   const latest = useQuery({
     queryKey: ["discovery", "runs", 1],
     queryFn: () => discover<Run[]>("/searches?page=1"),
@@ -740,12 +763,32 @@ export function Discovery() {
           <label>
             Relevance
             <select value={filters.relevance} onChange={(e) => filter("relevance", e.target.value)}>
-              <option value="all">All opportunities</option>
+              <option value="useful">Relevant and potential</option>
+              <option value="all">All saved opportunities</option>
               <option value="relevant">Relevant</option>
-              <option value="uncertain">Needs review</option>
+              <option value="potential">Potential</option>
+              <option value="uncertain">Needs more information</option>
               <option value="irrelevant">Irrelevant</option>
+              <option value="not_internship">Not an internship</option>
             </select>
           </label>
+          <label>Source<select value={filters.source} onChange={event => filter("source", event.target.value)}>
+            <option value="">All sources</option>
+            {Object.entries({ ...settings.data?.sources, "linkedin-manual": "LinkedIn · manual",
+              "indeed-manual": "Indeed · manual", manual: "Manual import" }).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
+          </select></label>
+          <label>Publication<select value={filters.date_status} onChange={event => filter("date_status", event.target.value)}>
+            <option value="all">Any publication date</option><option value="recent">Fresh</option>
+            <option value="unknown">Unknown publication date</option><option value="stale">Potentially stale</option>
+          </select></label>
+          <label>Description<select value={filters.completeness} onChange={event => filter("completeness", event.target.value)}>
+            <option value="all">Any completeness</option><option value="full">Full description</option>
+            <option value="incomplete">Incomplete or excerpt</option>
+          </select></label>
+          <label>Analysis<select value={filters.analysis_state} onChange={event => filter("analysis_state", event.target.value)}>
+            <option value="all">Any analysis state</option><option value="current">Current</option>
+            <option value="stale">Needs refresh</option><option value="pending">Pending</option>
+          </select></label>
           <label>
             Sort by
             <select value={filters.sort} onChange={(e) => filter("sort", e.target.value)}>
@@ -766,6 +809,7 @@ export function Discovery() {
             <ListingActions job={job} action={cancel} disabled={batch.isPending} />
           </article>)}</div> : <div className="job-table discovery-table">
             <table>
+              <colgroup>{[27, 12, 10, 12, 13, 12, 14].map((width, index) => <col key={index} style={{ width: width + "%" }} />)}</colgroup>
               <thead><tr>{["Opportunity", "Location", "Published", "Source", "Status", "Match", "Actions"].map(label => <th key={label} scope="col">{label}</th>)}</tr></thead>
               <tbody>{results.data.items.map(job => <tr key={job.id}>
                 <td data-label="Opportunity"><div className="table-opportunity"><CompanyMark name={job.company} /><div>

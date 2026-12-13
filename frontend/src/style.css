@@ -289,7 +289,14 @@ main button.chip { min-height: 27px; padding: 2px 8px; border-radius: 30px; back
   .overview-metrics { grid-template-columns: repeat(3,minmax(0,1fr)); }
   .compatibility-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
 }
-@media (max-width: 960px) {
+.discovery-table { container-type: inline-size; }
+.discovery-table table { table-layout: fixed; }
+.discovery-table :is(th,td,.badge,button) { overflow-wrap: normal; word-break: normal; }
+.discovery-table .table-opportunity > div:last-child { min-width: 0; overflow-wrap: anywhere; }
+.discovery-table .listing-actions { flex-direction: column; align-items: flex-start; }
+.discovery-table .listing-actions button { white-space: nowrap; padding-inline: 8px; }
+@container (max-width: 960px) {
+  .discovery-table colgroup { display: none; }
   .discovery-table table, .discovery-table tbody, .discovery-table tr, .discovery-table td { display: block; }
   .discovery-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .discovery-table tbody { display: grid; gap: 8px; }
@@ -300,6 +307,8 @@ main button.chip { min-height: 27px; padding: 2px 8px; border-radius: 30px; back
   .discovery-table td:first-child::before { display: none; }
   .discovery-table td small { grid-column: 2; }
   .discovery-table .table-opportunity { align-items: flex-start; }
+}
+@media (max-width: 960px) {
   .section-header { flex-wrap: wrap; }
 }
 @media (max-width: 820px) {

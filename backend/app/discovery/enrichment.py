@@ -7,7 +7,8 @@ from urllib.parse import unquote, urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator
 
-from app.discovery.rules import canonical_url, relevance_priority, safe_url
+from app.discovery.duplicates import canonical_employer
+from app.discovery.rules import relevance_priority, safe_url
 
 PRIVATE_SUFFIXES = {"localhost", "local", "internal", "home", "lan", "test", "invalid", "example", "onion"}
 REQUISITION = re.compile(r"[A-Z0-9][A-Z0-9_-]{1,39}", re.I)
@@ -79,7 +80,7 @@ def apply_owner_enrichment(job, data):
         if name not in {"title", "company", "location"} or value is not None:
             setattr(job, name, value)
     if "employer_url" in changes:
-        job.employer_canonical = canonical_url(job.employer_url) if job.employer_url else None
+        job.employer_canonical = canonical_employer(job.employer_url)
     if not job.requisition:
         job.requisition = workday_reference(job.employer_url)
     if description is not None:

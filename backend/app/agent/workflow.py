@@ -73,6 +73,9 @@ async def execute(ctx, task):
                 ctx.note(f"Search #{preset_id}: {len(cfg.combinations())} source queries.")
                 continue
             run = discovery.enqueue(cfg, request, resume=True)
+            if "deferred_until" in run:
+                paused = True
+                continue
             key = run["id"]
             runner = state.discovery
             search_task = runner.task
@@ -107,7 +110,7 @@ async def execute(ctx, task):
         with Session(state.engine) as db:
             ids = list(db.scalars(candidates(db, policy).with_only_columns(Job.id).where(
                 or_(func.coalesce(Job.analysis_version, "") != VERSION, Job.analysis_stale_reason.is_not(None))
-            ).order_by(geography_order(), Job.published.is_(None), Job.priority.desc(), Job.published.desc(), Job.id).limit(policy.analysis_limit)))
+            ).order_by(Job.analysis_stale_reason.is_not(None).desc(), geography_order(), Job.published.is_(None), Job.priority.desc(), Job.published.desc(), Job.id).limit(policy.analysis_limit)))
         for key in ids:
             ctx.check(f"Analyzing opportunity {key}")
             if ctx.dry:

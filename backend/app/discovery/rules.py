@@ -35,6 +35,10 @@ KEYWORDS = [
     "Stage agents IA et automatisation",
     "AI Agents and Automation Internship",
     "Infrastructure Engineering Internship",
+    "Stage PFE informatique",
+    "Stage systèmes embarqués",
+    "Stage intelligence artificielle",
+    "Stage automatisation informatique",
 ]
 SMART_TENANTS = {
     "inetum": "Inetum2", "alten": "ALTEN", "devoteam": "Devoteam", "sqli": "SQLI1",
@@ -302,28 +306,64 @@ SOFTWARE = re.compile(
 )
 NON_SOFTWARE = re.compile(
     r"\b(?:comptab\w*|accounting|accountant|paie|payroll|audit\w* financier\w*|"
-    r"controle de gestion|finance|ressources humaines|human resources|rh|recrutement|talent acquisition|agent de caserne|"
-    r"business development|marketing|communication|juridique|sales|customer care|pmo)\b"
+    r"controle (?:de gestion|interne)|internal control|risk management|finance|fiscal\w*|tax(?:ation)?|"
+    r"ressources humaines|human resources|rh|recrutement|talent acquisition|charge\w? de formation|"
+    r"agent de caserne|business development|marketing|communication|juridique|legal|droit|"
+    r"administrati(?:f|ve|ves|fs|on)|administrative management|sales|commercial\w*|customer care|pmo|"
+    r"achats?|procurement|supply chain|logistique|logistics|genie (?:industriel|des procedes|mecanique)|"
+    r"industrial engineering|mechanical engineering|automotive engineering)\b"
+)
+# These titles describe a technical setting without establishing software work.
+RELATED = re.compile(r"\b(?:audit (?:it|si)|conseil technologique|sap|it infrastructure|infrastructure it|"
+                     r"transformation digitale|telecom\w*|cio advisory data|data analyst|"
+                     r"automation|automatisation|cloud|quality assurance|assurance qualite)\b")
+SOFTWARE_EXTRA = re.compile(
+    r"\b(?:software (?:testing|quality|verification|validation)|test(?:s|eur|euse)? (?:de )?logiciel\w*|"
+    r"qa (?:automation|engineer)|data engineering|systemes d.information developpement|"
+    r"developpement (?:et )?applicatif|administration (?:de|des) bases? de donnees|"
+    r"ingenieur(?:e)? (?:logiciel|devops)|automatisation informatique|"
+    r"(?:ai|ia) (?:agents?|engineer|quality)|(?:reseaux|telecoms?) (?:software|informatique))\b"
 )
 DUTIES = re.compile(
     r"\b(?:develop(?:per|ing|pement)?|implement(?:er|ing)?|concevoir|programmer|build|design|"
-    r"maintain|ecrire|creer)\b.{0,65}\b(?:apis?|applications?|logiciels?|software|"
-    r"fonctionnalite[s]?|web|code|pipeline[s]?)\b"
+    r"maintain|ecrire|creer|coder|write|integrat\w*|deploy\w*|deployer|verif\w*|tester|validate)\b"
+    r".{0,95}\b(?:apis?|applications? (?:web|logicielles?|internes?)|logiciels?|software|"
+    r"fonctionnalite[s]?|web|code|pipelines?|firmware|microservices?|scripts?|fpga|rtl|vhdl|"
+    r"bases? de donnees|sql|tests? (?:automatises?|unitaires?)|automated tests?)\b"
 )
+# Provider snippets may mention what the employer does rather than what the intern will do.
+COMPANY_CLAIM = re.compile(r"\b(?:we (?:design|develop|build)|nous (?:concevons|developpons)|"
+                           r"(?:leader|specialis\w*) (?:dans|in)|partner ecosystem)\b")
+INTERN = re.compile(r"\b(?:stages?|stagiaires?|interns?|internship|praktikum|pfe|final.year internship)\b")
+APPRENTICE = re.compile(r"\b(?:apprenti\w*|apprentice\w*|alternance)\b")
+PFE = re.compile(r"\bpfe\b|fin d.etudes|final.year internship")
+OTHER_CONTRACT = re.compile(r"\b(?:junior|senior|permanent|cdi|cdd|full.time|temps (?:plein|complet))\b")
 
 
 def relevance_priority(title, description):
-    """Positive values are software role evidence. Zero needs review, minus one is off-topic."""
+    """Classify software evidence separately from weak context and off-topic roles."""
     role = fold(title)
-    if NON_SOFTWARE.search(role) and not SOFTWARE.search(role):
+    if OTHER_CONTRACT.search(role) and not (INTERN.search(role) or APPRENTICE.search(role) or PFE.search(role)):
+        return -2
+    off_topic = bool(NON_SOFTWARE.search(role))
+    role_for_technical = re.sub(r"\binformatique\b|\bdeveloppeu(?:r|se)s? commercial\w*\b", "", role) if off_topic else role
+    technical = bool(SOFTWARE.search(role_for_technical) or SOFTWARE_EXTRA.search(role_for_technical))
+    excerpts = (fold(line) for line in re.split(r"[\n;]|(?<=[.!?])\s+", description[:30000]))
+    duties = any(DUTIES.search(line) and not COMPANY_CLAIM.search(line) for line in excerpts)
+    if off_topic and not (duties or (technical and not re.search(r"\bfacebook|marketing|commercial|sales\b", role))):
         return -1
-    if SOFTWARE.search(role):
-        return 4 + 2 * bool(re.search(r"\bpfe\b|fin d.etudes|final.year", role + " " + fold(description)))
-    text = fold(description)
-    # For a generic title, look for work performed by the intern instead of technology branding.
-    if DUTIES.search(text):
+    if duties and re.search(r"\b(?:stage|stagiaire) informatique\b", role):
+        technical = True
+    if technical or duties:
+        return (4 if technical else 2) + (2 if technical and PFE.search(role) else 0)
+    if RELATED.search(role):
         return 2
     return 0
+
+
+def relevance_label(priority):
+    return ("relevant" if priority >= 4 else "potential" if priority > 0 else
+            "uncertain" if priority == 0 else "not_internship" if priority == -2 else "irrelevant")
 
 
 def freshness(published):
@@ -352,11 +392,9 @@ def normalize(row, config, skills, *, rejections=None):
     desc = row.get("plain") or ""
     corpus = fold(title + " " + desc)
     role = fold(title + " " + str(row.get("job_type") or ""))
-    internship = bool(
-        re.search(r"\b(stage|stagiaire|intern|internship|praktikum|pfe)\b", role)
-    )
-    pfe = bool(re.search(r"\bpfe\b|fin d.etudes|final.year", corpus))
-    apprentice = bool(re.search(r"apprenti|apprentice|alternance", role))
+    internship = bool(INTERN.search(role))
+    pfe = bool(PFE.search(role) or (internship and PFE.search(corpus)))
+    apprentice = bool(APPRENTICE.search(role))
     if not {"internship": internship or pfe, "pfe": pfe, "apprenticeship": apprentice}[
         config.kind
     ]:
@@ -368,7 +406,11 @@ def normalize(row, config, skills, *, rejections=None):
     except ValueError:
         posted = None
     priority = relevance_priority(title, desc)
-    if config.days and (posted is None and not (jooble and priority > 0)
+    if priority < 0:
+        return reject("contract" if priority == -2 else "irrelevant_role")
+    if jooble and priority == 0 and config.days:
+        return reject("insufficient_relevance")
+    if config.days and (posted is None and not jooble
                         or posted is not None and posted < datetime.now(UTC).date() - timedelta(days=config.days)):
         return reject("stale" if posted else "unknown_date")
     if config.months:
@@ -380,14 +422,15 @@ def normalize(row, config, skills, *, rejections=None):
         elif not (row.get("min_months", 0) <= config.months <= row.get("max_months", -1)
                   or re.search(rf"\b{config.months}\s*(mois|months?)\b", corpus)):
             return reject("duration")
-    if priority < 0:
-        return reject("irrelevant_role")
     tokens = [
         t
         for t in re.findall(r"[\w+#]+", fold(config.keyword))
-        if t not in {"stage", "stagiaire", "intern", "internship", "de", "en", "and", "et", "in"}
+        if t not in {"stage", "stagiaire", "intern", "internship", "de", "en", "and", "et", "in", "pfe", "developer", "developpeur", "developpement", "engineer"}
     ]
     generic = set(tokens) <= {"pfe", "informatique", "software", "engineering"}
+    if jooble and priority == 0 and (not tokens or generic) and not config.days:
+        # Generic Jooble PFE results without software evidence are a review case, not a search match.
+        return reject("insufficient_relevance")
     if tokens and not (generic and priority > 0) and not any(word(t, corpus) for t in tokens):
         return reject("keyword")
     if config.skill and not word(config.skill, corpus):
@@ -400,10 +443,11 @@ def normalize(row, config, skills, *, rejections=None):
     identity = job_identity(title, company, location)
     provenance = {}
     if jooble:
-        updated = row.get("jooble_updated")
+        updated = datetime.fromisoformat(row["jooble_updated"]) if row.get("jooble_updated") else None
         provenance = {
             "jooble_url": row["jooble_url"], "jooble_origin": row.get("jooble_origin") or None,
-            "jooble_updated": datetime.fromisoformat(updated).replace(tzinfo=None) if updated else None,
+            "jooble_updated": updated.replace(tzinfo=None) if updated else None,
+            "jooble_updated_local": bool(updated and updated.tzinfo is None),
             "description_is_snippet": True,
         }
     return dict(

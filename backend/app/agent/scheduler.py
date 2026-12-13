@@ -152,7 +152,7 @@ class Scheduler:
             if control.state == "enabled" and policy.mode != "manual":
                 times = [c.due for c in db.scalars(select(Clock)) if allowed(policy, c.task, True)]
                 if times:
-                    return max(.1, min(times) - time.time())
+                    return min(60, max(.1, min(times) - time.time()))
         return None
 
     async def loop(self):

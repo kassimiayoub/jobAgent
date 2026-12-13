@@ -5,13 +5,13 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 from urllib.parse import urlsplit, urlunsplit
 
-from sqlalchemy import String, cast, exists, func, literal, select
+from sqlalchemy import String, cast, exists, func, literal, or_, select
 
 from app.applications.models import Application
 from app.calendar.models import Interview
 from app.database import Activity
 from app.discovery.jooble import SOURCE as JOOBLE, listing_link
-from app.discovery.models import Job
+from app.discovery.models import DuplicateReview, Job
 from app.discovery.rules import freshness, safe_url
 from app.gmail.models import Mailbox, Message
 from app.gmail.classify import BROADCAST, broadcast_category
@@ -45,12 +45,17 @@ def clean(value, limit=100):
 
 def opportunity(job):
     values = [clean(job.company), clean(job.title, 140), clean(job.location), ("Jooble Morocco" if job.source == JOOBLE else clean(job.source))]
-    if job.analysis_version == VERSION and not job.analysis_stale_reason and job.match_score is not None:
+    if (job.analysis_version == VERSION and not job.analysis_stale_reason
+            and not job.description_is_snippet and job.match_score is not None):
         values.append(f"Match {job.match_score}/100")
     return " · ".join(filter(None, values))
 
 
 def public_application(job):
+    if job.employer_url and safe_url(job.employer_url):
+        parts = urlsplit(job.employer_url)
+        if (parts.hostname or "").endswith(".myworkdayjobs.com"):
+            return "Employer posting: " + urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))
     if job.source == JOOBLE:
         link = listing_link(job.jooble_url)
         return "Jooble listing: " + link if link else ""
@@ -65,8 +70,11 @@ def public_application(job):
 def analysis_hint(job):
     analysis = job.analysis if job.analysis_version == VERSION and not job.analysis_stale_reason else {}
     if not analysis:
-        return ("Insufficient evidence · provider excerpt only · eligibility unconfirmed"
-                if job.description_is_snippet else "Potential opportunity · analysis pending or needs refresh")
+        if job.description_is_snippet:
+            return "Insufficient evidence · provider excerpt only · eligibility unconfirmed"
+        if not job.has_description:
+            return "Insufficient evidence · description unavailable · eligibility unconfirmed"
+        return "Potential opportunity · analysis pending or needs refresh"
     matches = len(analysis.get("matching", []))
     gaps = len(analysis.get("required_gaps", []))
     posted = set(analysis.get("required_skills", []))
@@ -78,7 +86,7 @@ def analysis_hint(job):
 
 
 def job_notification(label, job):
-    publication = "Publication date unknown" if job.source == JOOBLE and job.published is None else ""
+    publication = f"Published: {job.published}" if job.published else "Publication date unknown"
     return "\n".join(filter(None, (label, opportunity(job), publication, analysis_hint(job),
                                     public_application(job), f"Review: {LOCAL}/jobs/{job.id}")))
 
@@ -93,6 +101,23 @@ def interview_when(row):
 
 def taken(owner, key):
     return exists().where(Delivery.owner == owner, Delivery.key == key)
+
+
+def opportunity_delivery(db, owner, job, prefix, selected):
+    aliases = {job.id}
+    frontier = aliases.copy()
+    while frontier and len(aliases) < 100:
+        connected = set()
+        for row in db.scalars(select(DuplicateReview).where(DuplicateReview.same_opportunity,
+                             or_(DuplicateReview.first_id.in_(frontier), DuplicateReview.second_id.in_(frontier))).limit(100)):
+            connected.update((row.first_id, row.second_id))
+        frontier = connected - aliases
+        aliases.update(frontier)
+    keys = {f"{prefix}:{key}" for key in aliases}
+    if keys.intersection(selected) or db.scalar(select(Delivery.key).where(Delivery.owner == owner, Delivery.key.in_(keys)).limit(1)):
+        return False
+    selected.update(keys)
+    return True
 
 
 def reminder_events(db, cfg, now):
@@ -122,21 +147,26 @@ def notification_events(db, cfg, cursor, now, gmail_owner, match_error, scope=No
     scans = dict(cursor.scans)
     result = []
 
+    selected = set()
     jobs = db.scalars(select(Job).where(Job.id > scans["jobs"]).order_by(Job.id).limit(35))
     for job in jobs:
         scans["jobs"] = job.id
-        if "jobs" in settings and job.priority > 0 and job.state != "dismissed" and not job.unavailable and freshness(job.published) != "stale":
-            result.append((f"job:{job.id}", job_notification("New relevant internship · potential opportunity", job)))
+        if ("jobs" in settings and job.priority > 0 and job.state != "dismissed" and not job.unavailable
+                and freshness(job.published) != "stale" and opportunity_delivery(db, cfg.owner, job, "job", selected)):
+            incomplete = job.description_is_snippet or not job.has_description
+            label = ("Potential opportunity · incomplete listing" if incomplete and job.source == JOOBLE else
+                     "New relevant internship · potential opportunity" if job.priority >= 4 else "Potential internship")
+            result.append((f"job:{job.id}", job_notification(label, job)))
 
     if "high_match" in settings:
         key = literal("match:") + cast(Job.id, String)
         jobs = db.scalars(select(Job).where(
-            Job.priority > 0, Job.state != "dismissed", ~Job.unavailable, ~Job.description_is_snippet, Job.match_score >= cfg.minimum_score,
+            Job.priority >= 4, Job.state != "dismissed", ~Job.unavailable, ~Job.description_is_snippet, Job.match_score >= cfg.minimum_score,
             Job.analysis_version == VERSION, Job.analysis_stale_reason.is_(None), func.coalesce(func.json_array_length(Job.analysis["required_gaps"]), 0) == 0,
             ~taken(cfg.owner, key),
         ).order_by(Job.last_seen.desc(), Job.id).limit(12))
         for job in jobs:
-            if freshness(job.published) != "stale":
+            if freshness(job.published) != "stale" and opportunity_delivery(db, cfg.owner, job, "match", selected):
                 result.append((f"match:{job.id}", job_notification("High-match internship · strong evidence", job)))
 
     if "daily_summary" in settings:

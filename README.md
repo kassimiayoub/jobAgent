@@ -102,9 +102,16 @@ JobSpy’s bundled scrapers include LinkedIn, Indeed, Glassdoor and Bayt. The MI
 | Welcome to the Jungle | Manual links. Its terms restrict scraping and the documented Welcome Kit interface requires recruiter credentials. [Terms](https://www.welcometothejungle.com/en/pages/terms) · [Welcome Kit API](https://developers.welcomekit.co/) |
 | Other Moroccan company career pages | Manual links unless the employer offers a documented public feed or explicitly permits automation. The combined employer feeds above cover only their listed companies. |
 
-Filter and sort results in the table. Open a position for the posting summary, technical and eligibility evidence, CV recommendations and letter talking points. Use the original application link and mark a listing unavailable if it has closed. Publication age and last observation in a provider feed are shown separately. A positive observation establishes that the listing appeared in the feed on that date. Limited searches cannot establish that an omitted listing has closed.
+Discovery defaults to relevant and potential roles. Filter separately for uncertain, irrelevant, non-internship, incomplete, undated, fresh or stale listings, provider and analysis state. Open a position for the posting summary, technical and eligibility evidence, CV recommendations and letter talking points. Use the original application link and mark a listing unavailable if it has closed. Publication age and last observation in a provider feed are shown separately. A positive observation establishes that the listing appeared in the feed on that date. Limited searches cannot establish that an omitted listing has closed.
 
 Use zero to disable a publication-age or duration filter. Jooble can retain relevant leads whose publication date or duration is unknown, with incomplete evidence shown separately. Remote requires source metadata, and result counts depend on the selected boards and their bounded result pages. Query sources receive search keywords and locations. Full profile records and screening answers stay local. Discovery uses no AI calls.
+
+
+### Enrich an existing opportunity
+
+Open the job and select **Enrich opportunity**. Enter the original public HTTPS employer URL and any verified requisition, publication date and duration. Paste the full employer description you are permitted to retain. Saving updates the same opportunity, keeps the provider’s original excerpt and exposes **Reanalyze opportunity**. Link possible duplicates in **Duplicate review** after checking both records. Linking keeps the history and decisions on both records and deduplicates subsequent notifications. Workday and other sources without an authorized adapter use this owner-driven workflow.
+
+The application shows discovery time, publication date, provider update and last-seen time independently. Older imports with no recorded discovery timestamp display an unknown date. A stale assessment can be reviewed while the next enabled analysis run refreshes it. Metadata-only changes preserve the current assessment.
 
 ## Verify
 

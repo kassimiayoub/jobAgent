@@ -100,8 +100,7 @@ def parse_response(body, key, page):
         if isinstance(value, str) and len(value) <= 50:
             try:
                 timestamp = datetime.fromisoformat(value)
-                if timestamp.tzinfo is not None:
-                    updated = timestamp.astimezone(UTC).isoformat()
+                updated = (timestamp.astimezone(UTC) if timestamp.tzinfo is not None else timestamp).isoformat()
             except ValueError:
                 pass
         external_id = str(job.get("id"))
