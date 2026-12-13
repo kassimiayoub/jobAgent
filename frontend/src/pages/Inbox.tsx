@@ -226,8 +226,12 @@ function Details({ mail, onReply }: { mail: Mail; onReply: (m: Mail, reply?: str
         <button disabled={correctBroadcast.isPending} onClick={() => correctBroadcast.mutate()}>Apply classification correction</button>
       </p>}
       {correctBroadcast.error && <ErrorLine error={correctBroadcast.error} />}
+      {mail.category === "alert_confirmation" && <p>This message confirms an alert subscription. Listings arrive in separate messages.</p>}
       {mail.category === "job_alert" && !mail.suggested_broadcast_category && (
-        <p><Link to="/discovery?import=alert">Import a job from this alert</Link>. Open the original posting yourself and paste its public URL and description.</p>
+        <div className="toolbar">
+          <Link className="button" to="/discovery?import=alert">Import a job from this alert</Link>
+          <small>Open the listing in your mail client. Paste its public URL and the description you want to review locally.</small>
+        </div>
       )}
       {Object.entries(mail.facts)
         .filter(([k, v]) => k !== "reference" && v.length > 0)

@@ -15,10 +15,16 @@ RULES = {
 }
 BROADCAST = {"job_alert", "alert_confirmation", "newsletter"}
 CATEGORIES = [*RULES, "job_alert", "alert_confirmation", "newsletter", "uncertain", "unrelated"]
-ALERT = re.compile(r"\b(job alerts?|new jobs?|jobs matching|alerte[s]? emploi|nouvelles? offres?)\b")
+ALERT = re.compile(
+    r"\b(job alerts?|new jobs?|jobs matching|recommended jobs|"
+    r"alertes? (?:d['’]emploi|emplois?|pour)|nouvelles? offres?(?: d['’]emploi)?)\b"
+)
+PROVIDER_DOMAINS = {"linkedin.com", "indeed.com", "indeedemail.com", "indeedmail.com"}
 ALERT_SETUP = re.compile(
     r"\b(?:a ete creee?|cree avec succes|est active|a ete activee?|alert (?:has been )?(?:created|activated)|"
-    r"(?:created|activated) (?:a |your )?job alert|confirm (?:your )?job alert)\b"
+    r"(?:created|activated) (?:a |your )?job alert|confirm (?:your )?job alert|"
+    r"confirmez votre alerte|alerte .{0,50}(?:creee|activee)|"
+    r"subscribed to (?:a |your )?job alert)\b"
 )
 NEWS = re.compile(r"\b(newsletter|career advice|interview tips|interview questions|conseils? (?:carriere|pour|d.entretien)|preparer (?:un|votre) entretien|mail de remerciement|thank.you email (?:after|following))\b")
 INTERVIEW_INTENT = re.compile(
@@ -30,10 +36,11 @@ INTERVIEW_INTENT = re.compile(
 def broadcast_category(sender, subject, excerpt, headers):
     domain = parseaddr(sender)[1].rpartition("@")[2].casefold()
     provider = any(domain == host or domain.endswith("." + host)
-                   for host in ("linkedin.com", "indeed.com", "indeed.fr"))
+                   for host in PROVIDER_DOMAINS)
     headline = fold(subject)
     if provider and ALERT.search(headline):
-        if ALERT_SETUP.search(headline):
+        if ALERT_SETUP.search(headline) or (re.search(r"\b(?:alerts?|alertes?)\b", headline)
+                                            and ALERT_SETUP.search(fold(excerpt[:240]))):
             return "alert_confirmation"
         return "job_alert"
     recruiting = re.search(r"\b(?:career|carriere|interview|entretien|job|emploi|recrutement)\b", headline)

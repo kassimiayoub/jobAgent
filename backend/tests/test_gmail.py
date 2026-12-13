@@ -252,3 +252,18 @@ def test_legacy_broadcast_correction_requires_owner_action_and_preserves_content
             assert result.status_code == 409
     updated = client.get(G + "/messages").raise_for_status().json()
     assert len(updated) == 3 and all(row["excerpt"] == "Stored excerpt" for row in updated)
+
+
+@pytest.mark.parametrize(("sender", "subject", "excerpt", "category"), [
+    ("alerts@indeedemail.com", "Alerte d’emploi pour Stage PFE", "Votre alerte a été créée.", "alert_confirmation"),
+    ("alerts@indeed.com", "3 nouvelles offres d’emploi à Rabat", "Stage PFE informatique", "job_alert"),
+    ("alerts@linkedin.com", "5 new jobs for Software Engineer Intern", "", "job_alert"),
+    ("employer@indeedmail.com", "Interview for your application", "We invite you to schedule an interview.", "interview"),
+    ("updates@indeedemail.com", "Career advice for your interview", "", "newsletter"),
+    ("alerts@indeedemail.com.example.test", "3 nouvelles offres d’emploi", "", None),
+])
+def test_native_alerts_separate_listing_messages_from_confirmations(sender, subject, excerpt, category):
+    source = mail(subject, excerpt)
+    source["payload"]["headers"][0]["value"] = sender
+    result = inspect_message(source, [])
+    assert (result and result["category"]) == category
