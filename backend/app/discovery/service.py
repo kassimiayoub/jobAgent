@@ -101,15 +101,15 @@ def store_job(db, source, fields):
             old.jooble_updated = fields["jooble_updated"] or old.jooble_updated
         if automated and old.source == source:
             old.last_seen = observed
-            if source != jooble.SOURCE or old.description_is_snippet:
+            if old.description_source != "owner" and (source != jooble.SOURCE or old.description_is_snippet):
                 old.skills, old.priority = fields["skills"], fields["priority"]
                 if fields["description"]:
                     old.description = fields["description"]
-                    if source == jooble.SOURCE:
-                        old.original_description = fields["original_description"]
-            old.published = fields["published"] or old.published
+
+            if not old.enriched_at:
+                old.published = fields["published"] or old.published
         return old, False
-    job = Job(source=source, last_seen=observed, **fields)
+    job = Job(source=source, last_seen=observed, discovered_at=datetime.now(UTC).replace(tzinfo=None), **fields)
     db.add(job)
     db.flush()
     return job, True

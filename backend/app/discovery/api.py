@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.agent.models import Control, Policy
 from app.discovery import jooble
+from app.discovery.enrichment import Enrichment, apply_owner_enrichment
 from app.discovery.models import Job, SavedSearch, Search, SourceLimit
 from app.profile.store import verified_entries
 from app.discovery.rules import (
@@ -35,7 +36,7 @@ router = APIRouter(prefix="/api/profile/discovery", tags=["Discovery"])
 
 
 def brief(job):
-    assessment = ("current" if job.analysis_version == VERSION else "stale"
+    assessment = ("current" if job.analysis_version == VERSION and not job.analysis_stale_reason else "stale"
                   if job.analysis_version or job.match_score is not None else "pending")
     return {
         k: getattr(job, k)
@@ -54,6 +55,13 @@ def brief(job):
     } | {
         "match_score": job.match_score if assessment == "current" else None,
         "analysis_state": assessment,
+        "analysis_stale_reason": (job.analysis_stale_reason or "Matching rules changed") if assessment == "stale" else None,
+        "employer_url": job.employer_url,
+        "requisition": job.requisition,
+        "duration_months": job.duration_months,
+        "discovered_at": job.discovered_at.replace(tzinfo=UTC) if job.discovered_at else None,
+        "enriched_at": job.enriched_at.replace(tzinfo=UTC) if job.enriched_at else None,
+        "description_source": job.description_source or ("excerpt" if job.description_is_snippet else job.source),
         "freshness": freshness(job.published),
         "last_verified": job.last_seen.replace(tzinfo=UTC) if job.last_seen else None,
         "jooble_url": job.jooble_url,
@@ -325,18 +333,18 @@ def stats(request: Request):
                                                         "indeed-manual": "Indeed · manual"}.get(source, source)),
                          "count": count} for source, count in source_counts],
             "strong": db.scalar(select(func.count(Job.id)).where(
-                available, Job.priority > 0, ~Job.description_is_snippet, Job.analysis_version == VERSION, Job.match_score >= policy.minimum_score,
+                available, Job.priority > 0, ~Job.description_is_snippet, Job.analysis_version == VERSION, Job.analysis_stale_reason.is_(None), Job.match_score >= policy.minimum_score,
                 func.coalesce(func.json_array_length(Job.analysis["required_gaps"]), 0) == 0, *([recent] if age else []),
             )),
             "review": db.scalar(select(func.count(Job.id)).where(available, Job.priority >= 0, or_(
-                Job.priority == 0, ~Job.has_description, Job.description_is_snippet, func.coalesce(Job.analysis_version, "") != VERSION,
+                Job.priority == 0, ~Job.has_description, Job.description_is_snippet, or_(func.coalesce(Job.analysis_version, "") != VERSION, Job.analysis_stale_reason.is_not(None)),
                 Job.match_score.is_(None), func.json_array_length(Job.analysis["unresolved_requirements"]) > 0,
             ))),
             "relevant": db.scalar(
                 select(func.count(Job.id)).where(available, Job.priority > 0, *([or_(recent, Job.published.is_(None) & (Job.source == jooble.SOURCE))] if age else []))
             ),
             "irrelevant": db.scalar(select(func.count(Job.id)).where(Job.priority < 0)),
-            "unanalyzed": db.scalar(select(func.count(Job.id)).where(func.coalesce(Job.analysis_version, "") != VERSION)),
+            "unanalyzed": db.scalar(select(func.count(Job.id)).where(or_(func.coalesce(Job.analysis_version, "") != VERSION, Job.analysis_stale_reason.is_not(None)))),
             "stale": db.scalar(select(func.count(Job.id)).where(Job.published < cutoff)) if age else 0,
             "searches": db.scalar(select(func.count(Search.id))),
             "recent": [
@@ -388,7 +396,7 @@ def jobs(
     recent = ~Job.unavailable & Job.has_description & (Job.published.is_not(None))
     if days := default_age():
         recent &= Job.published >= datetime.now(UTC).date() - timedelta(days=days)
-    current_score = case((Job.analysis_version == VERSION, Job.match_score))
+    current_score = case(((Job.analysis_version == VERSION) & Job.analysis_stale_reason.is_(None), Job.match_score))
     columns = (recent.desc(), (Job.priority > 0).desc(), geography, order, Job.published.desc()) if sort == "priority" else (
         (recent.desc(), current_score.desc()) if sort == "match_score" else (order,)
     )
@@ -418,9 +426,22 @@ def detail(key: int, request: Request):
         payload = brief(job)
         return payload | {
             "analysis": job.analysis if payload["analysis_state"] == "current" else None,
+            "previous_analysis": job.analysis if payload["analysis_state"] == "stale" else job.previous_analysis,
             "description": job.description,
             "original_description": job.original_description,
         }
+
+
+@router.post("/jobs/{key}/enrich")
+def enrich(key: int, data: Enrichment, request: Request):
+    with Session(request.app.state.engine) as db, db.begin():
+        db.execute(text("BEGIN IMMEDIATE"))
+        job = db.get(Job, key)
+        if job is None:
+            raise HTTPException(404, "Opportunity not found")
+        apply_owner_enrichment(job, data)
+        event(db, "Opportunity enriched with owner-reviewed information")
+        return {"id": job.id}
 
 
 class Availability(BaseModel):

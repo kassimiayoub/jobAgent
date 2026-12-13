@@ -1,5 +1,6 @@
 import { ArrowUpRight, Bookmark, ChevronLeft, Compass, Grid2X2, List, ScanSearch, SlidersHorizontal, X } from "lucide-react"
 import { Badge, CompanyMark, DisclosureLabel, EmptyState, SectionHeader, Skeleton } from "@/components/ui/workspace"
+import { OpportunityEnrichment } from "@/components/OpportunityEnrichment"
 import { TrackApplication } from "@/pages/Applications"
 import { useEffect, useState } from "react"
 import { Link, useSearchParams } from "react-router-dom"
@@ -87,18 +88,21 @@ export function JobDetails({ id }: { id: string }) {
           </div>
         </div>
         <dl className="job-facts">
+          <div><dt>Discovered</dt><dd>{job.discovered_at ? new Date(job.discovered_at).toLocaleDateString() : "Date unavailable"}</dd></div>
           <div><dt>Published</dt><dd>{job.published ?? "Date unavailable"}</dd></div>
           <div><dt>Source</dt><dd>{sourceName(job.source)}</dd></div>
           <div><dt>Last seen in source</dt><dd>{job.last_verified ? new Date(job.last_verified).toLocaleDateString() : "Unverified"}</dd></div>
           {job.jooble_updated && <div><dt>Updated by Jooble</dt><dd>{new Date(job.jooble_updated).toLocaleString()}</dd></div>}
           {job.jooble_origin && <div><dt>Original source reported by Jooble</dt><dd>{job.jooble_origin}</dd></div>}
+          {job.requisition && <div><dt>Employer reference</dt><dd>{job.requisition}</dd></div>}
+          {job.duration_months && <div><dt>Confirmed duration</dt><dd>{job.duration_months} months</dd></div>}
           <div><dt>Workplace</dt><dd>{analysis?.workplace || "Unspecified"}</dd></div>
         </dl>
         <div className="toolbar">
-          {job.url && <a className="button primary" href={job.url} target="_blank" rel="noopener noreferrer">
-            {job.source === "jooble" ? "Open Jooble listing" : "Original application link"} <ArrowUpRight size={16} aria-hidden="true" />
+          {(job.employer_url || job.url) && <a className="button primary" href={job.employer_url || job.url} target="_blank" rel="noopener noreferrer">
+            {job.employer_url ? "Open employer posting" : job.source === "jooble" ? "Open Jooble listing" : "Original application link"} <ArrowUpRight size={16} aria-hidden="true" />
           </a>}
-          {job.jooble_url && job.source !== "jooble" && <a className="button" href={job.jooble_url} target="_blank" rel="noopener noreferrer">Also listed on Jooble</a>}
+          {job.jooble_url && (job.source !== "jooble" || job.employer_url) && <a className="button" href={job.jooble_url} target="_blank" rel="noopener noreferrer">Also listed on Jooble</a>}
           <TrackApplication job={id}/>
           <button disabled={action.isPending} onClick={() => action.mutate({
             path: "/jobs/" + id + "/state", body: { state: job.state === "shortlisted" ? "discovered" : "shortlisted" },
@@ -116,6 +120,7 @@ export function JobDetails({ id }: { id: string }) {
         {action.error && <Failure error={action.error} />}
       </Card>
 
+      <OpportunityEnrichment job={job} />
       {analysis && <nav aria-label="Opportunity sections" className="section-links">
         {sectionLinks.map(([key, label]) => <a href={"#" + key} key={key}>{label}</a>)}
       </nav>}
@@ -140,7 +145,11 @@ export function JobDetails({ id }: { id: string }) {
           <p className="empty-copy">{analysis.basis} · {analysis.status}</p>
           {!!analysis.summary?.length && <div className="evidence-section"><h3>Posting summary</h3><EvidenceList items={analysis.summary} /></div>}
         </> : <EmptyState icon={ScanSearch} title={job.analysis_state === "stale" ? "Analysis needs a refresh" : "Analysis pending"}
-          description="Analyze the posting to compare its requirements and responsibilities with your verified experience." />}
+          description={job.analysis_stale_reason ?? "Analyze the posting to compare it with your verified experience."} />}
+        {job.previous_analysis && <details className="inline-disclosure"><summary><DisclosureLabel>Previous assessment</DisclosureLabel></summary>
+          <p>{job.previous_analysis.recommendation ?? job.previous_analysis.basis}</p>
+          <EvidenceList items={job.previous_analysis.required_gaps} />
+        </details>}
       </Card>
 
       {analysis && <>
@@ -194,8 +203,13 @@ export function JobDetails({ id }: { id: string }) {
         </div>
       </>}
       <Card className="panel" id="job-original">
-        <SectionHeader title={job.description_is_snippet ? "Jooble listing excerpt" : "Original job description"} />
-        <p className="posting-text">{job.description || "Incomplete listing. Open the original posting and paste its description using Import a job URL."}</p>
+        <SectionHeader title={job.description_is_snippet ? "Provider excerpt" : job.description_source === "owner" ? "Employer description supplied by you" : "Job description"}
+          description={job.enriched_at ? "Owner-reviewed information saved " + new Date(job.enriched_at).toLocaleDateString() : undefined} />
+        <p className="posting-text">{job.description || "Use Enrich opportunity to add the employer’s description."}</p>
+        {job.original_description && !job.description_is_snippet && job.original_description !== job.description && job.description_source === "owner" &&
+          <details className="inline-disclosure"><summary><DisclosureLabel>Original provider text</DisclosureLabel></summary>
+            <p className="posting-text">{job.original_description}</p>
+          </details>}
       </Card>
     </div>
   )

@@ -106,7 +106,7 @@ async def execute(ctx, task):
     elif task == "analysis":
         with Session(state.engine) as db:
             ids = list(db.scalars(candidates(db, policy).with_only_columns(Job.id).where(
-                func.coalesce(Job.analysis_version, "") != VERSION
+                or_(func.coalesce(Job.analysis_version, "") != VERSION, Job.analysis_stale_reason.is_not(None))
             ).order_by(geography_order(), Job.published.is_(None), Job.priority.desc(), Job.published.desc(), Job.id).limit(policy.analysis_limit)))
         for key in ids:
             ctx.check(f"Analyzing opportunity {key}")

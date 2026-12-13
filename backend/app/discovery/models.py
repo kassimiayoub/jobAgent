@@ -25,6 +25,15 @@ class Job(Base):
     match_key: Mapped[str | None]
     analysis: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), deferred=True)
     analysis_version = column_property(analysis["version"].as_string())
+    analysis_stale_reason: Mapped[str | None]
+    previous_analysis: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), deferred=True)
+    employer_url: Mapped[str | None]
+    employer_canonical: Mapped[str | None] = mapped_column(index=True)
+    requisition: Mapped[str | None] = mapped_column(index=True)
+    duration_months: Mapped[int | None]
+    discovered_at: Mapped[datetime | None]
+    enriched_at: Mapped[datetime | None]
+    description_source: Mapped[str | None]
     last_seen: Mapped[datetime | None]
     jooble_url: Mapped[str | None]
     jooble_origin: Mapped[str | None]

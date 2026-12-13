@@ -6,10 +6,10 @@ from app.discovery.rules import destination_list, fold, location_matches, word
 from app.matching.competencies import PROGRAMMING, domains, role_evidence
 from app.profile.normalization import TECH_NAMES, key_for
 
-VERSION = "matching-v7"
+VERSION = "matching-v8"
 TECH = ("Python Django FastAPI Flask Java JavaScript TypeScript React Vue Angular SQL PostgreSQL MySQL "
         "Docker Kubernetes Linux Git GitLab Jenkins Terraform AWS Azure Go Rust PHP Laravel Spring Kotlin "
-        "C++ C# C R HTML CSS ServiceNow Node.js Ruby PowerShell Bash .NET Jira CMake GoogleTest GMock UART MCP LLM").split() + ["Power Automate", "Embedded Linux", "Gemini API"]
+        "C++ C# C R HTML CSS ServiceNow Node.js Ruby PowerShell Bash .NET Jira CMake GoogleTest GMock UART MCP LLM FPGA RTL VHDL Verilog QuestaSim Makefiles").split() + ["Power Automate", "Embedded Linux", "Gemini API"]
 REQUIRED = re.compile(r"\b(required|must|essential|requirements|exige\w*|obligatoire\w*|requis\w*|indispensable\w*)\b")
 PREFERRED = re.compile(r"\b(preferred|nice.to.have|a plus|souhait\w*|apprecie\w*|appreciated|idealement|atout\w*|bonus)\b|\(\s*plus\s*\)")
 CANDIDATE = re.compile(r"\b(knowledge|experience|proficiency|familiar(?:ity)?|proficient|maitris\w*|connaissance\w*|competence\w*|bases)\b")
@@ -31,7 +31,7 @@ BACKGROUND = re.compile(
 TOPICS = {
     "Web development": r"\b(web|full.stack|backend|frontend|html|css|javascript|react|angular|next\.js|api(?:s)?)\b",
     "AI": r"\b(ia|ai|genai|intelligence artificielle|artificial intelligence|machine learning|llm|ollama|gemini)\b",
-    "Systems": r"\b(linux|systems? programming|programmation systeme|embedded|embarque|networking|reseaux?)\b",
+    "Systems": r"\b(linux|systems? programming|programmation systeme|embedded|embarque|networking|reseaux?|fpga|vhdl|rtl|questasim|soc)\b",
     "DevOps": r"\b(devops|cloud|docker|kubernetes|terraform|deployment|deploiement)\b",
     "Databases": r"\b(database|bases? de donnees|sql|postgresql|mysql)\b",
     "Automation": r"\b(automation|automatisation|workflow\w*|automatis\w*|ci/cd|pipeline\w*)\b",
@@ -77,6 +77,8 @@ def technology(term, raw, text):
         return bool(re.search(r"\b(?:embedded linux|linux embarque)\b", text))
     if term == "c++":
         return bool(re.search(r"(?<![\w+])c\+\+(?:\d{2})?(?![\w+])", text))
+    if term == "makefiles":
+        return bool(re.search(r"\bmakefiles?\b", text))
     if term == "llm":
         return bool(re.search(r"\b(?:llms?|large language models?)\b", text))
     if term in {"c", "r", "go"}:
@@ -296,6 +298,11 @@ def evaluate(job, records):
                 unknown.append(f"Verify technical evidence · {label}")
         technical_groups.append(dict(label=label, category=category, status=state, matches=hits,
                                      weight=weight, excerpt=excerpt[:420]))
+    confirmed_duration = getattr(job, "duration_months", None)
+    if confirmed_duration:
+        candidate = next((value for r in records if r.section == "duration" and (value := months(fact_text(r)))), None)
+        assess("Duration", f"{confirmed_duration} months", "Owner-confirmed listing duration",
+               None if candidate is None else candidate[0] <= confirmed_duration <= candidate[1])
     if not any(category != "Optional" for _, category, _ in terms.values()):
         unknown.append("Technical requirements unspecified or unrecognized")
 
@@ -343,7 +350,7 @@ def evaluate(job, records):
             # records may overlap or omit qualifying work, so they remain unconfirmed.
             qualifies = any(experience_months(record) >= 12 * count for record in records if record.section == "experience")
             assess("Experience", f"{count}+ years", raw, True if qualifies else None)
-        if requested := months(text):
+        if not confirmed_duration and (requested := months(text)):
             label = str(requested[0]) if requested[0] == requested[1] else f"{requested[0]}–{requested[1]}"
             candidate = next((value for r in records if r.section == "duration" and (value := months(fact_text(r)))), None)
             assess("Duration", label + " months", raw, None if not candidate else max(candidate[0], requested[0]) <= min(candidate[1], requested[1]))

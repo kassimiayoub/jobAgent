@@ -30,6 +30,15 @@ export type Listing = {
   source: string
   state: string
   last_verified?: string | null
+  discovered_at?: string | null
+  enriched_at?: string | null
+  employer_url?: string | null
+  requisition?: string | null
+  duration_months?: number | null
+  description_source?: string
+  original_description?: string
+  previous_analysis?: Analysis | null
+  analysis_stale_reason?: string | null
   jooble_url?: string | null
   jooble_origin?: string | null
   jooble_updated?: string | null

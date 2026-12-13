@@ -7,6 +7,7 @@ DOMAINS = {
     "AI application development": r"\b(?:ai[- ](?:powered|assisted)|generative ai|intelligence artificielle|ia|genai|llms?|large language models?|ai agents?|agents? intelligents?|gemini(?:[- ](?:api|assisted|powered))?|google gemini|openai)\b",
     "Workflow automation": r"\b(?:automat\w*|workflows?|pipelines?|ci/cd|power automate)\b",
     "Systems programming": r"(?<!\w)c\+\+\d*|\b(?:embedded|embarque\w*|systems? programming|programmation systeme|irc|ipc|socket server)\b",
+    "Hardware verification": r"\b(?:fpga|vhdl|rtl|questasim|system.on.chip|soc architecture|hardware verification|verification materielle)\b",
     "Linux environments": r"\b(?:linux|gnu/linux)\b",
     "Software development": r"\b(?:programming|programmation|software (?:engineering|development)|genie logiciel|developpement (?:logiciel|informatique)|architecture logicielle)\b",
     "Web and API development": r"\b(?:web|rest|apis?|frontend|backend|full.stack|react|nestjs|typeScript|javascript)\b",
@@ -19,6 +20,7 @@ PROGRAMMING = {"c", "c++", "c#", "javascript", "typescript", "python", "java", "
 TRANSFERS = {
     "Workflow automation": {"Web and API development": "API integration is a starting point for workflow automation; automation itself is unverified."},
     "AI application development": {"Web and API development": "API integration can transfer to model-backed applications; this does not establish AI experience."},
+    "Hardware verification": {"Systems programming": "Systems programming transfers to validation work. FPGA, RTL and simulator experience still require evidence."},
     "Systems programming": {"Linux environments": "Linux use transfers to a systems environment; it does not establish embedded development."},
     "Software development": {"Web and API development": "Application development supports general software engineering foundations.",
                              "Systems programming": "Systems project work supports general programming foundations."},

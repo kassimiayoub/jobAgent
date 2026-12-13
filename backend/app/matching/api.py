@@ -32,7 +32,7 @@ def match_signature(job, provider, records):
         job.title,
         job.location,
         job.description,
-        job.state,
+        job.duration_months,
         facts,
     ]
     if job.description_is_snippet:
@@ -75,20 +75,23 @@ async def analyze(key: int, request: Request, retry: bool = False):
         with Session(state.engine) as db:
             db.execute(text("BEGIN"))
             job, records, signature = inputs(db, key, provider)
-            if job.match_key == signature and not (
-                retry and job.analysis["status"] == "Fallback"
+            wants_local_selection = (os.getenv("JOBAGENT_MATCH_PROVIDER", "ollama") == "ollama"
+                                     and job.state == "shortlisted" and not job.description_is_snippet)
+            if job.match_key == signature and job.analysis and not (
+                wants_local_selection and (job.analysis["status"] == "Rules only"
+                                           or retry and job.analysis["status"] == "Fallback")
             ):
                 return job.analysis
             result = evaluate(job, records)
             description = job.description
             if job.description_is_snippet:
-                result.update(score=None, assessment_scope="Provisional · provider excerpt only",
+                result.update(score=None, role_score=None, technical_score=None, evidence_coverage=None,
+                              assessment_scope="Provisional · provider excerpt only",
+                              basis="The excerpt does not establish the scope of the complete posting.",
                               eligibility="Academic eligibility needs confirmation from the full listing",
                               recommendation="Potential opportunity. Review the full listing for requirements and eligibility.")
             eligible = (
-                os.getenv("JOBAGENT_MATCH_PROVIDER", "ollama") == "ollama"
-                and job.state == "shortlisted"
-                and not job.description_is_snippet
+                wants_local_selection
                 and job.priority >= 0
                 and bool(
                     result["matching"] or result["projects"] or result["experience"]
@@ -133,6 +136,11 @@ async def analyze(key: int, request: Request, retry: bool = False):
                 raise HTTPException(
                     409, "Profile or opportunity changed. Analyze again."
                 )
+            if job.analysis and job.analysis_stale_reason:
+                job.previous_analysis = job.analysis
+            elif job.analysis and job.analysis.get("version") != VERSION:
+                job.previous_analysis = job.analysis
+            job.analysis_stale_reason = None
             job.match_key, job.match_score, job.analysis = (
                 signature,
                 result["score"],
