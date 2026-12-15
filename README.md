@@ -318,3 +318,16 @@ cd ~/Desktop/jobAgent
 ```
 
 The update builds the dashboard and migrates under the workspace lock. See the [evaluation and acceptance checklist](RECRUITMENT_EVALUATION.md#production-quality-and-recruitment-intelligence) before enabling schedules.
+
+## Review proposed French and English wording
+
+Open **My profile → Localization → Localized wording review**. Choose French or English, expand a section and open an entry. Each entry shows its source, verified responsibilities or context, and any wording already approved. Proposed wording appears in an editable text area.
+
+- **Save as draft** keeps your edits for a later session. **Approve this wording** applies the current text to the verified entry.
+- To approve several entries, review the text in each, check **Include in approval**, then choose **Confirm and save reviewed wording**. Repeat in the other language.
+- If the source evidence changed, compare it with the draft and save the draft again before approving. A replacement for wording already approved requires explicit confirmation.
+- Prepare a fresh CV, motivation letter or application email after approval. CV Studio links missing wording to the relevant profile entry and language. Existing document and application versions remain available.
+
+The profile groups technical skills while keeping the source entries available for inspection. Education cards and CVs recover recognizable institution and period fields from older verified entries. Spoken language proficiency appears when the underlying level has been confirmed.
+
+An update to this workflow applies migration `0023_localized_drafts`. Deploy through the production workflow documented under [Fedora production service](#fedora-production-service).

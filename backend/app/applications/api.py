@@ -34,7 +34,7 @@ from app.discovery.rules import fold, safe_url
 from app.discovery.service import event
 from app.documents import api as document_api
 from app.documents.knowledge import preference
-from app.documents.content import Generation, Options, draft, recommended
+from app.documents.content import Generation, Options, draft, selection
 from app.documents.quality import attachment_claims, quality_review
 from app.profile.store import verified_entries
 from app.documents.models import Document
@@ -95,7 +95,7 @@ def seed(db, app, job, request, *, selected=None, language=None):
     options = Options(job_id=job.id)
     _, rows, document_revision = document_api.inputs(db, options)
     indexed = {r.id: r for r in rows}
-    relevant = [indexed[key] for key in recommended(rows, job, evaluate(job, rows))]
+    analysis = evaluate(job, rows)
     documents_by_kind = {}
     available = documents(db, job.id)
     for doc in available:
@@ -108,17 +108,20 @@ def seed(db, app, job, request, *, selected=None, language=None):
     language = language or (base.language if base else "en")
     texts = {}
     suggested = selected if selected is not None else suggestions(db, job.id, language, document_revision)
+    attachment_kinds = frozenset(
+        kind for kind, doc in (("cv", suggested["cv_id"]), ("letter", suggested["letter_id"]))
+        if doc and (kind == "cv" or doc.pdf_sha256)
+    )
     for field, kind in ATTACHMENTS.items():
         doc = suggested[field]
         setattr(app, field, doc.id if doc else None)
         if kind != "cv":
+            relevant = [indexed[key] for key in selection(rows, job, analysis, language=language, kind=kind)]
             texts[kind] = (
                 document_api.read_document(doc, request).decode()
                 if doc
                 else draft(
-                    Options(job_id=job.id, language=language, kind=kind, attachments=frozenset(
-                        attachment for attachment, key in (("cv", app.cv_id), ("letter", app.letter_id)) if key
-                    )), relevant, job, style=preference(db).style,
+                    Options(job_id=job.id, language=language, kind=kind, attachments=attachment_kinds), relevant, job, style=preference(db).style,
                 )
             )
     verified = {fold(a.question).rstrip("?"): a.answer for a in answer_memory(db)}

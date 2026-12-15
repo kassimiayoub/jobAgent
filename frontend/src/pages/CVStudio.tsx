@@ -292,7 +292,7 @@ export function CVStudio() {
                 <h3>Edit CV content</h3>
                 <p>
                   Choose verified entries and order them within each section. Edit fact wording in{" "}
-                  <Link to="/profile#localization">Localized wording review</Link>.
+                  <Link to={`/profile?wording=${options.language}#localization`}>Localized wording review</Link>.
                 </p>
                 {!!prepared.data.language_review?.length && (
                   <p role="status">Review ambiguous spoken-language entries in <Link to="/profile">My profile</Link>. They are excluded from the spoken-language section.</p>
@@ -320,7 +320,7 @@ export function CVStudio() {
                           onChange={event => select(event.target.checked ? [...selected, row.id] : selected.filter(id => id !== row.id))} />
                           <span>{row.value}{reason && <small>{reason}</small>}
                             {index >= 0 && prepared.data?.localization_review?.includes(row.id) &&
-                              <small>Reviewed wording required for the description.</small>}</span>
+                              <small><Link to={`/profile?wording=${options.language}#localization-${row.id}`}>Review wording for this entry</Link></small>}</span>
                         </label>
                         {index >= 0 && <div className="cv-order">
                           <button disabled={position === 0} onClick={() => move(row.id, siblings[position - 1])} aria-label={"Move up " + row.value}>↑</button>
@@ -343,7 +343,7 @@ export function CVStudio() {
                 {!!prepared.data.draft_warnings?.length && <div role="status">
                   <strong>Incomplete draft</strong>
                   <ul>{prepared.data.draft_warnings.map(warning => <li key={warning}>{warning}</li>)}</ul>
-                  <Link to="/profile#localization">Review localized contributions</Link>
+                  <Link to={`/profile?wording=${options.language}#localization`}>Review localized contributions</Link>
                 </div>}
                 <label>
                 Edit draft

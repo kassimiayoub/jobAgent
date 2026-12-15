@@ -11,9 +11,10 @@ from app.documents.knowledge import retrieve, rules
 from app.documents.quality import distinct_lines, public_text, sentences
 from app.matching.competencies import domains, work_scope
 from app.matching.rules import evaluate, excerpts, skill_key, technologies
-from app.profile.languages import AMBIGUOUS, needs_language_review, programming_name
+from app.profile.languages import needs_language_review, programming_name
 from app.profile.localization import FIELDS as DESCRIPTIONS, needs_wording
 from app.profile.schema import Record
+from app.profile.presentation import FAMILIES, education_display, skill_display
 
 LABELS = {
     "summary": ("Profile", "Profil"),
@@ -85,8 +86,15 @@ def unique_skills(records):
             yield record
 
 
-def recommended(records, job, analysis):
-    return list(selection(records, job, analysis))
+FOUNDATIONS = {
+    "ai": ("API integration", "TypeScript", "JavaScript", "Git", "REST API development", "Linux"),
+    "systems": ("C", "C++", "Linux", "Git", "Makefiles", "Debugging", "Shell programming", "TCP/IP"),
+    "devops": ("Linux", "Git", "Docker", "Docker Compose", "Container networking", "Shell programming"),
+    "backend": ("REST API development", "API integration", "SQL", "Git", "Object-oriented programming", "JavaScript"),
+    "frontend": ("JavaScript", "TypeScript", "React", "HTML", "CSS", "API integration", "Git"),
+    "full_stack": ("JavaScript", "TypeScript", "REST API development", "React", "SQL", "Git"),
+}
+GENERAL_FOUNDATIONS = ("JavaScript", "TypeScript", "C", "C++", "Java", "SQL", "Git", "API integration")
 
 
 def selection(records, job, analysis, *, language="en", kind="cv"):
@@ -124,10 +132,17 @@ def selection(records, job, analysis, *, language="en", kind="cv"):
                 background = sum(duty.key != "development" and bool(re.search(catalog[duty.key][0], context))
                                  for duty in duties)
                 specific = len(domains(personal) & specialized) if scope != "team_context" else 0
-                return (-specific, -direct, -localized, -background, ranked.get(row.id, len(ranked)), not bool(prose))
+                systems_context = 0
+                if guide["role"] == "systems" and scope != "ai_assisted":
+                    related = domains(context + " " + row.fields.get("technologies", "")) & {
+                        "Systems programming", "Linux environments", "Hardware verification",
+                    }
+                    systems_context = len(related)
+                return (-specific, -systems_context, -direct, -localized, -background,
+                        ranked.get(row.id, len(ranked)), not bool(prose))
             rows.sort(key=relevance)
             if key == "project":
-                rows = [row for row in rows if relevance(row)[:5] < (0, 0, 0, 0, len(ranked))]
+                rows = [row for row in rows if relevance(row)[:6] < (0, 0, 0, 0, 0, len(ranked))]
         if key == "education" and job:
             related = ("comput", "informat", "logiciel", "software", "engineer", "ingenier")
             rows.sort(key=lambda row: not any(part in fold(row.value + " " + row.fields.get("details", "")) for part in related))
@@ -137,18 +152,28 @@ def selection(records, job, analysis, *, language="en", kind="cv"):
             reasons[row.id] = ("Ranked by verified contributions and job duties" if row.id in ranked or key == "project" and job
                                else "Verified background")
     work_text = "\n".join(row.fields.get("responsibilities", "") for row in selected_work
-                          if work_scope(row) != "team_context")
-    demonstrated = technologies(work_text, [row.value for row in unique_skills(records)])
-    def skill_rank(row):
+                          if work_scope(row) not in {"team_context", "ai_assisted"})
+    skill_rows = list(unique_skills(records))
+    demonstrated = technologies(work_text, [row.value for row in skill_rows])
+    def direct_rank(row):
         key = skill_key(row.value)
         return (0 if key in matched else 1 if key in work_matches else
                 2 if key in demonstrated and key in role_skills else
                 3 if key in role_skills and not duties else 4)
-    skills = sorted(unique_skills(records), key=skill_rank)
+    skills = sorted(skill_rows, key=direct_rank)
     if job:
-        skills = [row for row in skills if skill_rank(row) < 4]
+        skills = [row for row in skills if direct_rank(row) < 4][:10]
     for row in skills[:(10 if job else 30)]:
         reasons[row.id] = ("Matches posted criteria" if skill_key(row.value) in matched else "Verified technical skill")
+    if job and len(skills) < 4 and (
+            getattr(job, "priority", 0) > 0 and (duties or guide["role"] or match.get("role_evidence"))
+            or getattr(job, "priority", 0) == 0 and guide["role"] and duties):
+        foundations = FOUNDATIONS.get(guide["role"], GENERAL_FOUNDATIONS)
+        order = {skill_key(name): index for index, name in enumerate(foundations)}
+        additional = sorted((row for row in skill_rows if row.id not in reasons and skill_key(row.value) in order),
+                            key=lambda row: (skill_key(row.value) not in demonstrated, order[skill_key(row.value)]))
+        for row in additional[:4 - len(skills)]:
+            reasons[row.id] = "Verified foundation relevant to the role"
     return dict(list(reasons.items())[:80])
 
 
@@ -191,10 +216,7 @@ def join_list(values, french):
 
 
 def education_title(record, language):
-    label = clean(record.value.split("|", 1)[0])
-    if fold(label) in {"software development studies", "software development", "developpement logiciel"}:
-        return "Développement logiciel" if language == "fr" else "Software development"
-    return public_title(label, language)
+    return public_title(education_display(record, language)["title"], language)
 
 
 def education_phrase(record, language):
@@ -209,9 +231,14 @@ def education_phrase(record, language):
         "developpement logiciel": ("software development", "développement logiciel"),
     }
     if field not in areas:
-        return ""
+        if field == "bachelor's degree in database administration":
+            areas[field] = ("database administration", "administration des bases de données")
+        elif field == "specialized technician diploma in it development":
+            areas[field] = ("software development", "développement informatique")
+        else:
+            return ""
     french = language == "fr"
-    institution = clean(record.fields.get("institution", ""))
+    institution = clean(education_display(record, language).get("institution", ""))
     if french and re.match(r"^(?:Institut|École|Université)\b", institution, re.I):
         preposition = " à l’"
     else:
@@ -277,22 +304,13 @@ def role_summary(options, plan):
 def skill_sections(skills, french):
     groups = {}
     for skill in skills:
-        value, record = skill.name, skill.row
-        name = programming_name(value)
-        key = skill_key(value)
-        if record.section in {"project", "experience"}:
-            group = ("Technologies used in projects or work", "Technologies utilisées en projet ou en entreprise")
-        elif name or record.section == "programming" or key in AMBIGUOUS:
-            group = ("Programming languages", "Langages de programmation")
-        elif record.section == "framework" or key in {"react", "vue", "angular", "django", "flask", "fastapi", "spring", "laravel", "html", "css", "node.js"}:
-            group = ("Web and frameworks", "Web et frameworks")
-        elif key in {"postgresql", "mysql", "sqlite", "mongodb", "redis"}:
-            group = ("Databases", "Bases de données")
-        elif key in {"docker", "git", "gitlab", "linux", "kubernetes", "aws", "azure", "jenkins", "terraform", "nginx", "ci/cd", "github actions", "podman", "ansible"}:
-            group = ("Tools and platforms", "Outils et plateformes")
+        if skill.row.section in {"project", "experience"}:
+            group = ("Technologies used in projects or work", "Technologies utilisées en projet ou en entreprise")[french]
+            name = skill.name
         else:
-            group = ("Other technical skills", "Autres compétences techniques")
-        groups.setdefault(group[french], []).append(name or value)
+            _, family, name = skill_display(skill.name, skill.row.section, "fr" if french else "en")
+            group = FAMILIES[family][french]
+        groups.setdefault(group, []).append(name)
     return [{"title": group, "inline": ", ".join(values)} for group, values in groups.items()]
 
 
@@ -303,9 +321,17 @@ def cv_data(options, records, job=None, *, plan=None):
                 for row in records if row.section == section and public_text(row.value)]
     sections = {}
     summary = role_summary(options, plan)
+    if job and plan.summary and (reviewed := wording(plan.summary, options.language)):
+        intro = list(distinct_lines(sentences(reviewed)))[:2]
+        if intro and len(" ".join(intro).split()) <= rules()["documents"]["cv"]["summary_words"]:
+            summary = " ".join(intro)
     if summary:
         sections[LABELS["summary"][french]] = [summary]
-    for group in ("experience", "project", "technical", "education", "language", "certification"):
+    work_order = ("project", "experience") if plan.evidence and plan.evidence[0].row.section == "project" and (
+        plan.evidence[0].scope != "team_context" and any(duty.key in {"systems", "ai_applications", "automation"}
+                                                       for duty in plan.evidence[0].duties)
+    ) else ("experience", "project")
+    for group in (*work_order, "technical", "education", "language", "certification"):
         rows = [row for row in records if row.section == group and not technical(row)]
         if group == "technical":
             items = skill_sections(plan.skills, french)
@@ -329,15 +355,22 @@ def cv_data(options, records, job=None, *, plan=None):
                 if not title:
                     continue
                 lines = list(distinct_lines(cv_action(line, french) for line in bullets(row, options.language)))
-                context = [clean(row.fields[key]) for key in ("institution", "employer", "issuer", "dates", "date")
-                           if row.fields.get(key) and public_text(row.fields[key])]
+                fields = education_display(row, options.language) if group == "education" else row.fields
+                context = [clean(fields[key]) for key in ("institution", "employer", "issuer", "location", "dates", "date")
+                           if fields.get(key) and public_text(fields[key])]
                 if group == "project":
                     scope = work_scope(row)
+                    context_text = fold(" ".join(row.fields.get(field, "") for field in ("kind", "details", "responsibilities")))
+                    coursework = re.search(r"\b(?:coursework|(?:42|1337) (?:school|systems|team)|course exercise)\b", context_text)
+                    learning = re.search(r"\b(?:learning project|practiced)\b", context_text)
+                    team = re.search(r"\b(?:team|collaborative|teammate)\b", context_text)
                     if scope == "ai_assisted":
                         context.append("Projet assisté par l’IA" if french else "AI-assisted project")
-                    elif scope == "learning":
+                    elif coursework:
                         context.append("Projet de formation" if french else "Coursework project")
-                    elif scope == "team_context" and row.fields.get("features"):
+                    elif learning or scope == "learning":
+                        context.append("Projet d’apprentissage" if french else "Learning project")
+                    elif scope == "team_context" and team:
                         context.append("Contexte du projet d’équipe" if french else "Team project context")
                 items.append({
                     "title": title,
@@ -353,9 +386,9 @@ def cv_data(options, records, job=None, *, plan=None):
         "positioning": plan.positioning,
         "design": {
             "theme": "engineeringresumes",
-            "typography": {"font_size": {"body": "10pt", "name": "26pt", "section_titles": "12pt"}},
+            "typography": {"font_size": {"body": "10pt" if compact else "11pt", "name": "26pt", "section_titles": "12pt"}},
             "header": {"space_below_name": "4pt", "space_below_headline": "7pt"},
-            "sections": {"space_between_text_based_entries": "4pt"},
+            "sections": {"space_between_text_based_entries": "4pt" if compact else "6pt"},
             "section_titles": {"space_above": "8pt" if compact else "11pt", "space_below": "4pt"},
             "colors": {"section_titles": "rgb(7, 85, 164)"},
             "page": {"size": "a4", "top_margin": "0.50in" if compact else "0.67in",
@@ -421,12 +454,12 @@ def evidence_prose(row, language):
     # whose grammar and attribution can be preserved mechanically.
     french = language == "fr"
     for line in bullets(row, language):
-        if not 12 <= len(line) <= 265:
+        if not 12 <= len(line) <= 330:
             continue
-        if french and re.match(r"^(?:J['’]|Je |Nous |Mon |Dans |Au |Lors |En |Sur |Chez |Ce projet )", line):
+        if french and re.match(r"^(?:J['’]|Je |Nous |Mon |Dans |Au |Lors |En |Sur |Chez |Ce projet |L[’']équipe )", line):
             yield line
         elif not french:
-            if re.match(r"^(?:I |My |We |Our |During |On |In |At |This project )", line):
+            if re.match(r"^(?:I |My |We |Our |During |On |In |At |This project |The team )", line):
                 yield line
             elif re.match(r"^(?:Developed|Built|Implemented|Wrote|Added|Maintained|Configured|Tested|Automated|Contributed|Designed|Documented|Deployed|Integrated|Improved|Created|Supported|Worked|Reviewed) ", line):
                 yield "I " + line[0].lower() + line[1:]
@@ -506,23 +539,30 @@ def build_plan(options, records, job, *, style="standard"):
         scope = work_scope(row)
         if row.section == "experience" and scope == "team_context" and row.fields.get("details"):
             scope = "professional"
+        coursework = re.search(r"\b(?:42 school|coursework|course exercise|projet de formation)\b",
+                               fold(row.fields.get("details", "") + " " + row.fields.get("kind", "")))
         for prose in evidence_prose(row, options.language):
             normalized = fold(prose)
+            evidence_scope = scope
+            if scope == "team_context" and coursework and row.fields.get("responsibilities") and re.match(
+                    r"^(?:i (?:practiced|studied)|j['’]ai (?:pratique|etudie))\b", normalized):
+                evidence_scope = "learning"
             if UNSUPPORTED_SCOPE.search(normalized):
                 continue
             personal_claim = re.match(r"^(?:i |my |j['’]|je |mon |ma |mes )", normalized)
-            if scope == "team_context" and personal_claim:
+            if evidence_scope == "team_context" and personal_claim:
                 continue
             connections = tuple(duty for duty in duties if re.search(rules()["duties"][duty.key][0], normalized))
             mentioned = technologies(prose, [skill.name for skill in skills])
             shared = tuple(skill.name for skill in skills if skill_key(skill.name) in mentioned
                            and skill_key(skill.name) in job_technologies)
             if not job or connections or shared:
-                examples.append(Example(row, prose, connections, shared, scope))
+                examples.append(Example(row, prose, connections, shared, evidence_scope))
     examples.sort(key=lambda example: (
         not any(duty.key != "development" for duty in example.duties),
-        not any(duty.key in {"ai_applications", "document_processing"} for duty in example.duties),
-        example.scope == "team_context", not bool(example.duties), not bool(example.technologies),
+        example.scope == "team_context",
+        guide["role"] == "systems" and not any(duty.key == "systems" for duty in example.duties),
+        not any(duty.key in {"ai_applications", "document_processing"} for duty in example.duties), not bool(example.duties), not bool(example.technologies),
         -len(example.duties), -len(example.technologies),
     ))
     limit = 1 if style == "concise" else rules()["documents"][options.kind].get("examples", 2)
@@ -572,6 +612,14 @@ LEARNING = {
         "I would like to deepen my understanding of how your team designs, tests and maintains its API contracts.",
         "J’aimerais approfondir ma pratique de la conception et du test des contrats d’API au sein de votre équipe.",
     ),
+    "hardware_verification": (
+        "I would like to learn how verification teams turn hardware and software interface specifications into reproducible tests.",
+        "J’aimerais apprendre à transformer les spécifications d’interface entre matériel et logiciel en tests reproductibles.",
+    ),
+    "systems": (
+        "I would like to learn how your team isolates faults and verifies fixes on the target platform.",
+        "J’aimerais apprendre comment votre équipe isole les anomalies et vérifie les corrections sur la plateforme cible.",
+    ),
     "deployment": (
         "I would like to learn how your team verifies and documents changes before deploying them.",
         "J’aimerais apprendre comment votre équipe vérifie et documente les changements avant leur mise en service.",
@@ -601,6 +649,7 @@ def draft(options, records, job, *, style="standard", plan=None):
     listed_skills = join_list([skill.name for skill in plan.skills if technical(skill.row)][:2], french)
     letter = options.kind == "letter"
     if not letter:
+        focus = next((duty for duty in plan.duties if duty.key != "development"), None)
         introduction = study_intro or (
             f"Je m’appelle {name}." if french else f"My name is {name}."
         ) if name else ""
@@ -612,6 +661,12 @@ def draft(options, records, job, *, style="standard", plan=None):
             frozenset({"cv"}): ("My CV is attached.", "Vous trouverez mon CV en pièce jointe."),
             frozenset({"letter"}): ("My cover letter is attached.", "Vous trouverez ma lettre de motivation en pièce jointe."),
         }.get(plan.attachments)
+        interest = ""
+        if focus and examples:
+            interest = (f"La perspective de contribuer à {focus.phrase} m’intéresse particulièrement." if french
+                        else f"I would welcome the chance to contribute to the team’s work on {focus.phrase}.")
+            interest = interest.replace("à le ", "au ").replace("à les ", "aux ")
+        example = " ".join(filter(None, (example, interest)))
         closing = "Je reste à votre disposition pour un entretien." if french else "I would be glad to discuss my application with you."
         final_paragraph = " ".join(filter(None, (attachment[french] if attachment else "", closing)))
         return "\n\n".join(filter(None, (subject, greeting, opening, example, final_paragraph, signature))).rstrip()
@@ -640,6 +695,9 @@ def draft(options, records, job, *, style="standard", plan=None):
                                 "Je pourrais appliquer cette démarche pour tester les changements et vérifier le comportement du processus."),
                 }.get(duty.key, (f"I would bring that experience to the team’s work on {duty.phrase}.",
                                  f"Je pourrais m’appuyer sur cette pratique pour contribuer à {duty.phrase}."))[french]
+            if focus and focus.key == "hardware_verification" and duty.key == "systems":
+                link = ("I would build on this systems programming foundation when reasoning about software behavior at hardware interfaces."
+                        if not french else "Je pourrais m’appuyer sur ces bases en programmation système pour aborder le comportement logiciel aux interfaces matérielles.")
             prose += " " + link.replace("à le ", "au ").replace("à les ", "aux ")
         body.append(prose)
     if education:

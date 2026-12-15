@@ -46,7 +46,7 @@ def inputs(db, options):
     context = [job.title, job.company, job.location, job.description] if job else None
     checksum = hashlib.sha256(
         json.dumps(
-            ["document-v6", MATCH_VERSION, retrieve(job, options.language)["version"], preference(db).style, context, [r.model_dump() for r in records]], sort_keys=True
+            ["document-v7", MATCH_VERSION, retrieve(job, options.language)["version"], preference(db).style, context, [r.model_dump() for r in records]], sort_keys=True
         ).encode()
     ).hexdigest()
     return job, records, checksum

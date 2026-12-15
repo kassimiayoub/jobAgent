@@ -123,6 +123,7 @@
         "fr": "Développement système"
       },
       "duties": [
+        "hardware_verification",
         "systems",
         "testing",
         "automation"
@@ -249,8 +250,13 @@
       "working with containers",
       "le travail avec des conteneurs"
     ],
+    "hardware_verification": [
+      "\\b(?:verification (?:materielle|de (?:soc|fpga|rtl)|fonctionnelle)|hardware verification|soc verification|rtl|fpga|questa\\w*|vhdl)\\b",
+      "verifying embedded hardware and software interfaces",
+      "la vérification des interfaces entre matériel et logiciel"
+    ],
     "systems": [
-      "\\b(?:linux|tcp|network\\w*|reseaux?|debug\\w*|embarque\\w*)\\b",
+      "\\b(?:linux|tcp|irc|sockets?|unix|tubes|pipes|redirections?|network\\w*|reseaux?|debug\\w*|embarque\\w*)\\b",
       "working on systems software",
       "le travail sur les systèmes"
     ],
