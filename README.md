@@ -299,3 +299,22 @@ LinkedIn's posting API is for approved partners and posting jobs. Indeed’s sea
 ReKrute, Emploi.ma and Stagiaires.ma can use the same manual import. This review did not establish a documented authorized search API for these sites. Use the existing named SmartRecruiters, Greenhouse and Lever employer feeds for configured employers. Search history records the completed queries and provider errors. A budget-limited search can resume from the dashboard or on the next scheduled search.
 
 Gmail distinguishes listing alerts, alert setup confirmations, recruitment newsletters and candidate-specific interview requests. Inbox can suggest a correction for legacy broadcast messages. Use **Apply classification correction** to save it without deleting the message. LinkedIn and Indeed alerts can be reviewed locally and imported through Discovery when provider permission for automatic ingestion is unresolved. Scheduled Gmail synchronization processes up to two batches per run. Beginning 1 February 2027, the scheduler pauses direct Gmail and Calendar access pending a supported agent access path. The current owner-initiated Gmail and Calendar routes are unchanged. Google documents a single-account Personal mode OAuth path with an agent client, read-only scopes, and no billing on Standard Tier. The supported transports are Google’s official `gwscli` and Workspace MCP. Neither has been provisioned or verified with this app’s account. [Google Workspace agent access and quota guidance](https://developers.google.com/workspace/guides/quota-usage-tiers) · [Official CLI and Personal mode](https://developers.google.com/workspace/guides/workspace-cli)
+
+## Production recruitment quality upgrade
+
+- Open **Internship discovery** to see direct and related opportunities. Use the career-transition and all-listings filters for broader review and history. The listing detail shows publication, discovery, most recent provider sighting, Jooble update and availability check separately. When you have checked an original posting, use **More actions** to confirm it open or closed. Closed listings stay in history. Stale provider excerpts stay available for review and are omitted from active recommendations.
+- In **My profile → Localization**, choose French or English, expand the relevant sections and compare the wording to the verified facts. Edit suggestions and confirm the entries you want to save. For the TRIGO case, start with JobAgent’s AI-assisted testing and workflow responsibilities and the verified personal contribution to DOCFLOW. Keep DOCFLOW’s team-level AI features attributed to the team. CV Studio groups selected facts by section and displays missing wording before you save a letter or email.
+- In **Inbox**, **Reclassify unreviewed messages** applies the current local rules in batches. The sync summary reports scanned, classified, relevant, ignored and uncertain counts. Use a recognized direct native-alert link when the saved excerpt identifies the internship, employer and location. Other alerts continue through manual import. Review a saved email and download its checked attachment versions before sending it yourself.
+- Severe document warnings require acknowledgement during exact package approval. The recruiter ZIP contains the chosen recruiter PDFs. The private ZIP also contains the application record and preparation material. Manual submission confirmation remains a separate action.
+
+This update applies migrations `0021_listing_evidence` and `0022_mail_draft_versions`. On the existing Fedora installation, run the following from the selected checkout. Reuse the existing pre-update backup if it reflects the current stopped workspace.
+
+```sh
+cd ~/Desktop/jobAgent
+./scripts/jobagent stop
+./scripts/jobagent update
+./scripts/jobagent start
+./scripts/jobagent status
+```
+
+The update builds the dashboard and migrates under the workspace lock. See the [evaluation and acceptance checklist](RECRUITMENT_EVALUATION.md#production-quality-and-recruitment-intelligence) before enabling schedules.

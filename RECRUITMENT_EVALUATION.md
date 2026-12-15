@@ -112,3 +112,55 @@ All four stored jobs were in the discovered state. The previous matching route i
 The installed qwen3:0.6b was queried over loopback with four synthetic highlight-selection cases. The existing adapter used a 2,048-token context, thinking disabled, structured output, at most two attempts and immediate unload. The cases covered a Python test role, French applied AI, workflow automation and French embedded systems. A lightweight lexical baseline selected the intended evidence in four cases. The model selected unrelated items in the first three cases and returned an out-of-range index in the fourth. Format and index validation accepted three responses. Grounded exact selection was zero of four. Wall times were 3.488, 4.527, 2.734 and 5.950 seconds. The benchmark script can be rerun with the existing model. [Synthetic benchmark](scripts/benchmark-matching.py)
 
 Matching now uses deterministic extraction, evidence comparisons and recommendations for manual and scheduled runs. The app’s local model connection check is still available. The read-only four-job comparison took 1.05 seconds with process peak RSS of 67,424 KiB, including startup and database access. This measures the comparison process, without model inference.
+
+## Production quality and recruitment intelligence
+
+The stopped December 15 workspace was opened through an immutable, read-only SQLite connection. Both migrations ran on a disposable snapshot. The migration comparison preserved all 49 jobs, 3 applications, 14 application events, 8 generated-document records, 93 profile rows and 9 Gmail records. SQLite integrity and foreign-key checks passed on the snapshot. The live database checksum matched before and after the work.
+
+### Stored-case comparison
+
+Counts below are distinct technologies offered by the CV planner, including explicitly attributed project context. They are neither skill scores nor inferred proficiency. French and English gave the same counts on the stored inputs.
+
+| Stored opportunity | Previous → revised CV technology count | Observed change and remaining evidence |
+| --- | --- | --- |
+| #21 Scalian Embedded | 50 → 3 | Systems contributions move ahead of general workflow work. The posting still requires follow-up on Embedded Linux and current academic eligibility. |
+| #23 TRIGO AI Engineer | 48 → 0 | JobAgent and DOCFLOW remain the first projects to review. The planner recognizes integration of AI applications, automation and new functionality. The letter no longer falls back to a SQL and C inventory. The real profile still needs reviewed French and English wording for their distinct contributions. |
+| #25 Scalian AI Automation | 50 → 3 | Automation, AI application work and testing surface as separate responsibilities. JobAgent remains relevant with scoped, AI-assisted wording. The stored evidence still leaves Python and Jira gaps. |
+| #28 Secure-IC / Cadence | 49 → 5 | Systems and testing evidence get priority. Publication and availability remain unverified even with the owner-enriched full posting. Hardware verification tools, academic eligibility and language levels still require evidence. |
+| #49 Rollee | Excluded from active recommendations | The stored record was already marked unavailable after production testing. The original excerpt contains neither the closure notice nor the employer name. The migration retains closure, unknown publication and the September 16 provider update, and moves the malformed employer label into source provenance. The official employer can be entered through enrichment after review. A mock replay confirms that a stale unverified excerpt stays out of alerts and that fresh Jooble sightings cannot reopen it. |
+
+The stored profile has zero reviewed French or English descriptions for projects, experience, education and the profile summary. The former writer therefore had no localized contribution prose and substituted broad skill lists. The revised workspace shows the exact facts to review and marks weak letters incomplete. For JobAgent, retain the distinction between setting requirements, overseeing AI-assisted implementation, integrating services and testing. For DOCFLOW, specify the candidate’s own verified work separately from the team’s Gemini-backed functionality. Review academic status and localized schooling context before adding it. No wording was promoted to the real profile.
+
+### Documents and communication
+
+The applied-AI synthetic examples use personally scoped document-upload tests and workflow requirements, with AI assistance and team scope stated where relevant. The letters connect those contributions to the posting and identify evaluation of AI-assisted workflows as a learning objective. The emails use one contribution and keep attachment wording conditional. Both languages preserve names, institution dates and technical terms. The synthetic documents establish editorial and rendering behavior with supplied reviewed facts. They do not establish the candidate’s suitability for TRIGO.
+
+| Synthetic sample | French | English |
+| --- | --- | --- |
+| Applied AI CV | [One-page CV](output/recruitment-production-quality/applied-ai-fr/cv.pdf) | [One-page CV](output/recruitment-production-quality/applied-ai-en/cv.pdf) |
+| Applied AI letter | [Motivation letter](output/recruitment-production-quality/applied-ai-fr/letter.pdf) | [Motivation letter](output/recruitment-production-quality/applied-ai-en/letter.pdf) |
+| Applied AI email | [Draft](output/recruitment-production-quality/applied-ai-fr/email.txt) | [Draft](output/recruitment-production-quality/applied-ai-en/email.txt) |
+
+Replaying stored mail returned six alert setup confirmations, two career newsletters and one promotion. The prior rules already recognized the two newsletters on a fresh replay. Their stored classifications remained legacy interview labels until review. The new reclassification action preserves owner-reviewed messages and application links and changes local records only. The sample mailbox had no extractable listing. Synthetic tests imported an explicitly attributed listing from a stored native alert without opening its URL. Native excerpts frequently omit a direct link or an employer. Those cases continue through manual import.
+
+### Scheduler and operational verification
+
+The recorded Jooble search was paused after five requests. Its five query reports each retained page one and the same next-page cursor. The scheduler previously held its executor through successive minute cooldowns until a five-minute slice ended. The new scheduler yields when gates close, preserves all page and quota data and schedules another eligible slice. An isolated mock run crossed midnight UTC with a one-request daily budget, resumed page two and retained one job despite a repeated row. Gmail, Calendar and notification tasks ran while Jooble waited. Another regression restarts the backend with an interrupted checkpoint and resumes the same search and cursor. The daily ledger remains authoritative. Terminal per-query and per-search coverage caps surface as partial results and are bounded by the existing provider limits.
+
+Telegram checks current listing and interview status again at dispatch. The test queues an interview reminder, cancels the event locally and verifies that the message never reaches the mock bot. Attachment validation and approval tests use actual synthetic files and exact saved revisions. Existing approval and submission actions stay separate. No real Telegram message, Gmail write, Calendar change or application submission was used for verification.
+
+Relevance and document matching are deterministic. The local wording assistant suggests translations only for recognized complete statements and requires explicit review. No inference, additional model or paid service was introduced. Open status is time-bounded even on authorized employer-board observations. Dynamic external pages, insufficient excerpts and apparent closure without an explicit notice still require owner review.
+
+### Manual acceptance after deployment
+
+1. In Discovery, open #49 and check its closed state, unknown publication, provider update and preserved employer label. Confirm that it is absent from active recommendations and Telegram’s authorized `/jobs` results.
+2. Review both languages for the selected JobAgent and DOCFLOW contributions. Prepare fresh #23 CVs, letters and email drafts, and inspect what each attributes to the candidate and team.
+3. Reclassify the unreviewed Inbox batch. Check that the two advice messages are newsletters and setup confirmations do not offer an importable listing. Keep actual recruiter invitations and their application associations.
+4. On a configured saved search, observe a queued Jooble page and its continuation without resetting the daily ledger. Check that other task clocks advance. Pause and resume from the dashboard.
+5. Review the selected package files and its warnings. Approve the exact package, request changes and verify that the previous approval is historical. Compare recruiter-only and private ZIPs. Record manual submission only after the external application was sent by the owner.
+
+### Final checks and resource use
+
+The final run passed **191 backend tests and 19 frontend tests**, plus ESLint, strict TypeScript, the production build and the local security regression suite. Alembic reported no schema drift on the migrated copy. The existing Starlette TestClient deprecation warning remains. The French and English applied-AI CVs and letters were inspected as both rendered pages and extracted text. All twelve standard synthetic PDFs across applied AI, backend and DevOps were one-page A4 documents with selectable text. The separate renderer stress sample retained its ending across pages. Headless Chrome opened the localization queue, rendered the CV editor at 390, 768 and 1440 pixels without horizontal overflow, and reordered selected projects with the keyboard in a disposable loopback workspace.
+
+A local run generated the six bilingual review bundles and stress sample in **19.92 seconds**, with **115,592 KiB peak RSS** reported by GNU time for the process or its children. The isolated FastAPI server used **104,832 KiB idle RSS**. These measurements cover synthetic rendering and a temporary server. They do not measure production with live integrations, Chromium or model inference.
