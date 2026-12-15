@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from app.applications.models import Application
 from app.calendar import api as calendar
 from app.discovery import api as discovery
+from app.discovery.availability import active_opportunities
 from app.discovery.jooble import SOURCE as JOOBLE
 from app.discovery.models import Job, SavedSearch, Search
 from app.discovery.rules import Config, destination_list
@@ -21,7 +22,7 @@ from app.matching.rules import VERSION
 def candidates(db, policy):
     cutoff = datetime.now(ZoneInfo(policy.timezone)).date() - timedelta(days=policy.max_age)
     query = select(Job).where(
-        Job.priority > 0, ~Job.unavailable, Job.state != "dismissed", Job.has_description,
+        *active_opportunities(), Job.has_description,
         or_(Job.published >= cutoff, (Job.source == JOOBLE) & Job.published.is_(None)),
         ~select(Application.id).where(Application.job_id == Job.id).exists(),
     )
@@ -59,28 +60,41 @@ async def execute(ctx, task):
         incomplete = False
         paused = False
         completed_queries = 0
+        pending_queries = 0
         if not policy.presets:
             ctx.note("No saved searches selected.")
-        for preset_id in dict.fromkeys(policy.presets):
+        with Session(state.engine) as db:
+            configs = {}
+            for preset_id in dict.fromkeys(policy.presets):
+                if preset := db.get(SavedSearch, preset_id):
+                    configs[preset_id] = Config.model_validate(preset.config | {
+                        "days": min(preset.config.get("days") or policy.max_age, policy.max_age),
+                    })
+            prior_batches = set()
+            for cfg in configs.values():
+                prior = db.scalar(select(Search).where(Search.config == cfg.model_dump()).order_by(Search.id.desc()).limit(1))
+                if prior and prior.status in {"paused", "interrupted"} and prior.agent_batch:
+                    prior_batches.add(prior.agent_batch)
+        batch = min(prior_batches, default=ctx.key)
+        deadline = asyncio.get_running_loop().time() + 60
+        for preset_id, cfg in configs.items():
             ctx.check(f"Searching saved configuration {preset_id}")
-            with Session(state.engine) as db:
-                preset = db.get(SavedSearch, preset_id)
-                if preset is None:
-                    continue
-                cfg = Config.model_validate(preset.config | {"days": min(preset.config.get("days") or policy.max_age, policy.max_age)})
             if ctx.dry:
                 ctx.increment("planned_searches")
                 ctx.note(f"Search #{preset_id}: {len(cfg.combinations())} source queries.")
                 continue
-            run = discovery.enqueue(cfg, request, resume=True)
+            run = discovery.enqueue(cfg, request, resume=True, agent_batch=batch,
+                                    park=asyncio.get_running_loop().time() >= deadline)
+            if run.get("already_finished"):
+                continue
             if "deferred_until" in run:
                 paused = True
+                ctx.continue_discovery_at(run["deferred_until"])
+                pending_queries += run["remaining"]
                 continue
             key = run["id"]
             runner = state.discovery
             search_task = runner.task
-            # A queued provider may be cooling for hours. Yield the executor after five minutes.
-            deadline = asyncio.get_running_loop().time() + 300
             budget_expired = False
             try:
                 while not search_task.done():
@@ -96,14 +110,20 @@ async def execute(ctx, task):
                 search = db.get_one(Search, key)
                 added = sum(r["added"] for r in search.reports)
                 completed_queries += sum("error" not in r and "next_offset" not in r for r in search.reports)
-                paused |= search.status == "paused"
+                if search.status == "paused":
+                    paused = True
+                    pending_queries += len(cfg.combinations()) - sum("next_offset" not in r for r in search.reports)
+                    pending = [r["deferred_until"] for r in search.reports if r.get("deferred_until")]
+                    ctx.continue_discovery_at(min(pending) if pending and not budget_expired else None)
                 incomplete |= search.status not in {"completed", "paused"}
             ctx.increment("discovered", added - run["initial"])
         if paused or incomplete:
             ctx.partial = paused or completed_queries > 0
-            ctx.deferred = paused
-            ctx.note("Unfinished discovery queries will resume after their cooldown or request budget resets." if paused
-                     else "Discovery provider failure. See source errors in discovery history.")
+            if paused:
+                ctx.increment("pending_queries", pending_queries)
+                ctx.note(f"{pending_queries} unfinished queries retain their page positions. The discovery schedule resumes eligible work.")
+            if incomplete:
+                ctx.note("Some providers stopped at a coverage or request limit, or reported an error. See discovery history.")
             if not ctx.partial:
                 raise HTTPException(502, "Discovery providers failed.")
     elif task == "analysis":
@@ -141,7 +161,8 @@ async def execute(ctx, task):
                 result = await asyncio.to_thread(integration.sync, request)
                 ctx.increment("messages" if task == "gmail" else "events", result.get("added", result.get("updated", 0)))
                 if task == "gmail" and "scanned" in result:
-                    ctx.increment("mail_scanned", result["scanned"])
+                    for field in ("scanned", "classified", "relevant", "ignored", "uncertain"):
+                        ctx.increment("mail_" + field, result.get(field, 0))
                 if not result.get("more"):
                     break
             if task == "gmail" and result.get("more"):

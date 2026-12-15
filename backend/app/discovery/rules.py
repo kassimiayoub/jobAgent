@@ -298,9 +298,9 @@ SOFTWARE = re.compile(
     r"\b(?:software|logiciels?|backend|back.end|frontend|front.end|full.stack|devops|"
     r"developpeu(?:r|se)s?|developpement (?:web|informatique|logiciel|d.applications?)|"
     r"web (?:developer|development|engineering)|programming|programmation|genie logiciel|"
-    r"cybersecurite|cybersecurity|data (?:engineer|science)|machine learning|"
+    r"data engineer|machine learning|"
     r"intelligence artificielle|(?:ai|ia) (?:application|engineer)|cloud (?:engineer|engineering)|"
-    r"bases? de donnees|databases?|database development|ingenierie informatique|informatique|servicenow|"
+    r"bases? de donnees|databases?|database development|ingenierie informatique|informatique|"
     r"embedded(?: software| systems?)?|logiciel embarque|systemes embarques?|(?:ai|ia) agents?|agents? (?:ia|intelligents?)|infrastructure engineering)\b"
     r"|(?<![\w+])c\+\+(?![\w+])"
 )
@@ -316,7 +316,7 @@ NON_SOFTWARE = re.compile(
 # These titles describe a technical setting without establishing software work.
 RELATED = re.compile(r"\b(?:audit (?:it|si)|conseil technologique|sap|it infrastructure|infrastructure it|"
                      r"transformation digitale|telecom\w*|cio advisory data|data analyst|"
-                     r"automation|automatisation|cloud|quality assurance|assurance qualite)\b")
+                     r"automation|automatisation|cloud|quality assurance|assurance qualite|cybersecurite|cybersecurity|data science|servicenow|informatique industrielle)\b")
 SOFTWARE_EXTRA = re.compile(
     r"\b(?:software (?:testing|quality|verification|validation)|test(?:s|eur|euse)? (?:de )?logiciel\w*|"
     r"qa (?:automation|engineer)|data engineering|systemes d.information developpement|"
@@ -340,30 +340,61 @@ PFE = re.compile(r"\bpfe\b|fin d.etudes|final.year internship")
 OTHER_CONTRACT = re.compile(r"\b(?:junior|senior|permanent|cdi|cdd|full.time|temps (?:plein|complet))\b")
 
 
+TRANSITION = re.compile(r"\b(?:audit (?:it|si|informatique)|it audit|cybersecurity audit|"
+                        r"sap (?:functional|fonctionnel)|(?:functional|fonctionnel)\w* .*sap|"
+                        r"cio advisory|gouvernance it|it governance|erp consulting)\b")
+TITLE_METADATA = re.compile(r"\s*[·|]\s*")
+UNKNOWN_EMPLOYER = re.compile(r"(?:unknown|inconnu[e]?|not specified|non renseigne|confidential|"
+                              r"confidentiel|n/a|none|null|company|the company|us|nous|our company|entreprise|employer|employeur|-+)")
+NAMED_EMPLOYER = re.compile(
+    r"(?:^|[.!?]\s+|\n)(?:About|À propos de|A propos de)\s+"
+    r"([\w][\w &.'’-]{1,75}?)(?=\s*[\n:]|\s+is\b|\s+est\b)", re.I
+)
+
+
+def normalized_employer(company, title, description):
+    """Discard category/contract labels. Extract only explicitly attributed names."""
+    raw = " ".join(company.split())[:200] if isinstance(company, str) else ""
+    folded = fold(raw)
+    if (raw and not UNKNOWN_EMPLOYER.fullmatch(folded) and fold(title) != folded
+            and not INTERN.search(folded) and not TITLE_METADATA.search(raw)
+            and folded not in {"software engineering", "information technology", "human resources", "engineering"}
+            and not re.match(r"(?i)^(?:https?://|www\.)", raw)
+            and any(c.isalpha() for c in raw)):
+        return raw, "source_field"
+    names = {match[1].strip() for match in NAMED_EMPLOYER.finditer(description[:30000])
+             if not UNKNOWN_EMPLOYER.fullmatch(fold(match[1]))}
+    if len(names) == 1:
+        return names.pop(), "source_description"
+    return "", None
+
+
 def relevance_priority(title, description):
-    """Classify software evidence separately from weak context and off-topic roles."""
+    """Rank direct software work, related work and adjacent career paths separately."""
     role = fold(title)
     if OTHER_CONTRACT.search(role) and not (INTERN.search(role) or APPRENTICE.search(role) or PFE.search(role)):
         return -2
     off_topic = bool(NON_SOFTWARE.search(role))
-    role_for_technical = re.sub(r"\binformatique\b|\bdeveloppeu(?:r|se)s? commercial\w*\b", "", role) if off_topic else role
+    transition = bool(TRANSITION.search(role))
+    role_for_technical = re.sub(r"\binformatique\b|\bdeveloppeu(?:r|se)s? commercial\w*\b", "", role)
     technical = bool(SOFTWARE.search(role_for_technical) or SOFTWARE_EXTRA.search(role_for_technical))
     excerpts = (fold(line) for line in re.split(r"[\n;]|(?<=[.!?])\s+", description[:30000]))
     duties = any(DUTIES.search(line) and not COMPANY_CLAIM.search(line) for line in excerpts)
-    if off_topic and not (duties or (technical and not re.search(r"\bfacebook|marketing|commercial|sales\b", role))):
+    if duties or technical and not re.search(r"\bfacebook|marketing|commercial|sales\b", role):
+        return 6 if PFE.search(role) else 4
+    if off_topic:
         return -1
-    if duties and re.search(r"\b(?:stage|stagiaire) informatique\b", role):
-        technical = True
-    if technical or duties:
-        return (4 if technical else 2) + (2 if technical and PFE.search(role) else 0)
-    if RELATED.search(role):
+    if transition:
+        return 1
+    if RELATED.search(role) or re.search(r"\b(?:systemes embarques|embedded systems|informatique industrielle)\b", role):
         return 2
     return 0
 
 
 def relevance_label(priority):
-    return ("relevant" if priority >= 4 else "potential" if priority > 0 else
-            "uncertain" if priority == 0 else "not_internship" if priority == -2 else "irrelevant")
+    return ("relevant" if priority >= 4 else "potential" if priority >= 2 else
+            "transition" if priority == 1 else "uncertain" if priority == 0 else
+            "not_internship" if priority == -2 else "irrelevant")
 
 
 def freshness(published):
@@ -387,9 +418,12 @@ def normalize(row, config, skills, *, rejections=None):
     if not location and row.get("is_remote"):
         location = "Remote"
     jooble = bool(row.get("jooble_url"))
-    if not title or (not company and not jooble) or not url:
+    if not title or not url:
         return reject("missing_fields")
     desc = row.get("plain") or ""
+    original_company = row.get("company")
+    original_company = original_company[:200] if isinstance(original_company, str) else None
+    company, company_source = normalized_employer(original_company, title, desc)
     corpus = fold(title + " " + desc)
     role = fold(title + " " + str(row.get("job_type") or ""))
     internship = bool(INTERN.search(role))
@@ -404,6 +438,8 @@ def normalize(row, config, skills, *, rejections=None):
     try:
         posted = date.fromisoformat(str(row.get("date_posted"))[:10])
     except ValueError:
+        posted = None
+    if posted and posted > datetime.now(UTC).date():
         posted = None
     priority = relevance_priority(title, desc)
     if priority < 0:
@@ -454,6 +490,8 @@ def normalize(row, config, skills, *, rejections=None):
         **provenance,
         title=title,
         company=company,
+        original_company=original_company,
+        company_source=company_source,
         location=location,
         published=posted,
         url=url,

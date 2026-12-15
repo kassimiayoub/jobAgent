@@ -7,7 +7,7 @@ from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field, HttpUrl, field_validator
-from sqlalchemy import case, false, func, or_, select, text, true
+from sqlalchemy import and_, case, false, func, or_, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -31,6 +31,7 @@ from app.discovery.rules import (
     preferences,
     safe_url,
 )
+from app.discovery.availability import active_opportunities, availability as listing_availability, explicit_closure, record_evidence
 from app.discovery.service import event, store_job
 from app.matching.rules import VERSION
 from app.matching.api import strong_assessment
@@ -66,16 +67,18 @@ def brief(job):
         "enriched_at": job.enriched_at.replace(tzinfo=UTC) if job.enriched_at else None,
         "description_source": job.description_source or ("excerpt" if job.description_is_snippet else job.source),
         "freshness": freshness(job.published),
-        "last_verified": job.last_seen.replace(tzinfo=UTC) if job.last_seen else None,
+        "last_seen": job.last_seen.replace(tzinfo=UTC) if job.last_seen else None,
+        "availability_verified_at": job.availability_verified_at.replace(tzinfo=UTC) if job.availability_verified_at else None,
+        "availability_source": job.availability_source,
+        "original_company": job.original_company,
+        "company_source": job.company_source,
         "jooble_url": job.jooble_url,
         "jooble_origin": job.jooble_origin,
         "jooble_updated": (job.jooble_updated.replace(tzinfo=None if job.jooble_updated_local else UTC)
                            if job.jooble_updated else None),
         "jooble_updated_local": job.jooble_updated_local,
         "description_is_snippet": job.description_is_snippet,
-        "availability": ("unavailable" if job.unavailable else "stale" if freshness(job.published) == "stale"
-                         else "incomplete" if not job.has_description or job.description_is_snippet else
-                         "provider_seen" if job.last_seen else "unverified"),
+        "availability": listing_availability(job),
         "relevance": relevance_label(job.priority),
     }
 
@@ -194,6 +197,10 @@ def listing_identity(url):
 
 @router.post("/jobs/manual")
 def manual_import(body: ManualListing, request: Request):
+    return save_manual_listing(body, request)
+
+
+def save_manual_listing(body: ManualListing, request: Request, *, provenance="owner"):
     url, source, external_id = listing_identity(body.url)
     if body.published and body.published > datetime.now(UTC).date():
         raise HTTPException(422, "Enter a publication date on or before today.")
@@ -208,6 +215,9 @@ def manual_import(body: ManualListing, request: Request):
             dict(
                 title=title,
                 company=company,
+                original_company=company,
+                company_source=provenance if company else None,
+                description_source="native_alert" if provenance == "native_alert" else None,
                 location=location,
                 description=body.description,
                 original_description=body.description,
@@ -221,11 +231,16 @@ def manual_import(body: ManualListing, request: Request):
                 canonical_url=url,
             ),
         )
+        if explicit_closure(body.description):
+            record_evidence(job, closed=True, source="owner")
         if created:
             event(db, "Manual job link saved")
         elif (not job.description.strip() or job.description_is_snippet) and body.description.strip():
             job.description_is_snippet = False
-            job.description = job.original_description = body.description
+            job.description = body.description
+            job.description_source = "owner"
+            if company:
+                job.company_source = "owner"
             job.title, job.company, job.location = body.title.strip() or job.title, company or job.company, location or job.location
             job.published = body.published or job.published
             job.priority = relevance_priority(job.title, job.description)
@@ -238,33 +253,49 @@ async def start(config: Config, request: Request):
     return enqueue(config, request)
 
 
-def enqueue(config: Config, request: Request, *, resume=False, search_id=None):
+def enqueue(config: Config, request: Request, *, resume=False, search_id=None, agent_batch=None, park=False):
     if not config.combinations():
         raise HTTPException(422, "Select a Moroccan location for Jooble or include another source.")
     try:
         with Session(request.app.state.engine) as db, db.begin():
             _, skills, _ = preferences(db)
-            previous = db.scalars(select(Search).order_by(Search.id.desc()).limit(25)) if resume else ()
-            row = db.get(Search, search_id) if search_id else next((item for item in previous if item.config == config.model_dump()), None)
+            row = db.get(Search, search_id) if search_id else None
+            if not search_id and resume:
+                row = db.scalar(select(Search).where(Search.config == config.model_dump())
+                                .order_by(Search.id.desc()).limit(1))
+            if agent_batch and row and row.agent_batch == agent_batch and row.status in {"completed", "partial", "failed", "cancelled"}:
+                return {"id": row.id, "already_finished": True}
             if search_id and (not row or row.status not in {"interrupted", "paused"}):
                 raise HTTPException(409, "Search is no longer resumable.")
+            if park and row and row.status == "running":
+                return {"id": row.id, "deferred_until": request.app.state.discovery.now() + 60,
+                        "remaining": len(config.combinations())}
             if not row or row.status not in {"interrupted", "paused"}:
-                row = Search(started=datetime.now(UTC), config=config.model_dump(), reports=[], status="running")
+                row = Search(started=datetime.now(UTC), config=config.model_dump(), reports=[],
+                             status="paused" if park else "running")
                 db.add(row)
             else:
                 waiting = {(r["source"], r["keyword"], r["location"]): r for r in row.reports}
                 unfinished = [waiting.get(unit, {}) for unit in config.combinations()
                               if unit not in waiting or "next_offset" in waiting[unit]]
-                if resume and unfinished and all(r.get("deferred_until", 0) > datetime.now(UTC).timestamp() for r in unfinished):
-                    return {"id": row.id, "deferred_until": min(r["deferred_until"] for r in unfinished)}
-                row.status = "running"
+                if agent_batch:
+                    row.agent_batch = agent_batch
+                if resume and unfinished and all(r.get("deferred_until", 0) > request.app.state.discovery.now() for r in unfinished):
+                    return {"id": row.id, "deferred_until": min(r["deferred_until"] for r in unfinished),
+                            "remaining": len(unfinished)}
+                row.status = "paused" if park else "running"
+            if agent_batch:
+                row.agent_batch = agent_batch
             initial = sum(report["added"] for report in row.reports)
             db.flush()
+            if park:
+                remaining = len(config.combinations()) - sum("next_offset" not in r for r in row.reports)
+                return {"id": row.id, "deferred_until": request.app.state.discovery.now() + 1, "remaining": remaining}
             key = row.id
             event(db, "Discovery search started")
     except IntegrityError:
         raise HTTPException(409, "A search is already running") from None
-    request.app.state.discovery.start(key, config, skills)
+    request.app.state.discovery.start(key, config, skills, yield_cooldown=resume)
     return {"id": key, **({"initial":initial} if resume else {})}
 
 
@@ -281,9 +312,16 @@ async def resume(key: int, request: Request):
 @router.post("/searches/{key}/cancel")
 async def cancel(key: int, request: Request):
     runner = request.app.state.discovery
-    if runner.active != key or not runner.task or runner.task.done():
-        raise HTTPException(409, "This search has already ended")
-    await runner.stop()
+    if runner.active == key and runner.task and not runner.task.done():
+        await runner.stop()
+    else:
+        with Session(request.app.state.engine) as db, db.begin():
+            db.execute(text("BEGIN IMMEDIATE"))
+            row = db.get(Search, key)
+            if not row or row.status not in {"paused", "interrupted"}:
+                raise HTTPException(409, "This search has already ended")
+            row.status = "cancelled"
+            event(db, "Discovery search cancelled")
     return {"status": "cancelled"}
 
 
@@ -361,7 +399,7 @@ def stats(request: Request):
                 brief(j)
                 for j in db.scalars(
                     select(Job)
-                    .where(available, Job.priority >= 0)
+                    .where(*active_opportunities(), Job.priority >= 2)
                     .order_by(recent.desc() if age else Job.published.desc(), (Job.priority > 0).desc(), Job.id.desc())
                     .limit(4)
                 )
@@ -375,7 +413,7 @@ def jobs(
     q: str = Query("", max_length=150),
     location: str = Query("", max_length=150),
     state: Literal["all", "discovered", "shortlisted", "dismissed"] = "all",
-    relevance: Literal["all", "useful", "relevant", "potential", "irrelevant", "uncertain", "not_internship"] = "all",
+    relevance: Literal["all", "useful", "relevant", "potential", "transition", "irrelevant", "uncertain", "not_internship"] = "all",
     source: str = Query("", max_length=50),
     date_status: Literal["all", "recent", "unknown", "stale"] = "all",
     completeness: Literal["all", "full", "incomplete"] = "all",
@@ -398,8 +436,8 @@ def jobs(
         stmt = stmt.where(Job.state == state)
     if relevance != "all":
         stmt = stmt.where({
-            "useful": (Job.priority > 0) & ((Job.state != "dismissed") & ~Job.unavailable if state == "all" else true()),
-            "relevant": Job.priority >= 4, "potential": Job.priority.between(1, 3),
+            "useful": and_(Job.priority >= 2, *active_opportunities()) if state in {"all", "discovered"} else Job.priority > 0,
+            "relevant": Job.priority >= 4, "potential": Job.priority.between(2, 3), "transition": Job.priority == 1,
             "irrelevant": Job.priority == -1, "not_internship": Job.priority == -2, "uncertain": Job.priority == 0,
         }[relevance])
     if source:
@@ -429,8 +467,7 @@ def jobs(
     if days := default_age():
         recent &= Job.published >= datetime.now(UTC).date() - timedelta(days=days)
     current_score = case(((Job.analysis_version == VERSION) & Job.analysis_stale_reason.is_(None), Job.match_score))
-    columns = (recent.desc(), (Job.priority > 0).desc(), geography, Job.published.is_(None),
-               order, Job.published.desc()) if sort == "priority" else (
+    columns = (recent.desc(), Job.priority.desc(), geography, Job.published.is_(None), Job.published.desc()) if sort == "priority" else (
         (recent.desc(), current_score.desc()) if sort == "match_score" else (order,)
     )
     with Session(request.app.state.engine) as db:
@@ -506,7 +543,7 @@ def set_availability(key: int, availability: Availability, request: Request):
         job = db.get(Job, key)
         if not job:
             raise HTTPException(404, "Opportunity not found")
-        job.unavailable = availability.unavailable
+        record_evidence(job, closed=availability.unavailable, source="owner")
         db.flush()
         return brief(job)
 
@@ -521,6 +558,8 @@ def decide(key: int, decision: Decision, request: Request):
         job = db.get(Job, key)
         if not job:
             raise HTTPException(404, "Opportunity not found")
+        if job.unavailable and decision.state == "shortlisted" and job.state != "shortlisted":
+            raise HTTPException(409, "Verify availability before shortlisting a closed opportunity.")
         if job.state != decision.state:
             job.state = decision.state
             event(db, "Discovery decision updated")

@@ -1,5 +1,6 @@
 """A single cooperative executor with SQLite checkpoints."""
 import asyncio
+import math
 import time
 
 from fastapi import HTTPException, Request
@@ -56,7 +57,11 @@ class Context:
         self.key, self.policy, self.dry = key, policy, dry
         self.skipped = False
         self.partial = False
-        self.deferred = False
+        self.discovery_due = None
+
+    def continue_discovery_at(self, due):
+        due = max(timestamp() + 1, math.ceil(due)) if due else timestamp() + 60
+        self.discovery_due = min(self.discovery_due or due, due)
 
     def check(self, step):
         with write(self.engine) as db:
@@ -210,9 +215,11 @@ class Scheduler:
                     clock.due = timestamp() + (60*clock.failures if retry else policy.intervals[task]*60)
                     if outcome == "interrupted":
                         clock.due = timestamp() + 60
-                    if ctx.deferred and task == "discovery":
-                        clock.due = min(clock.due, timestamp() + 300)
+
                     if clock.failures > 2:
                         clock.failures = 0
+                if not dry and ctx.discovery_due and outcome not in {"cancelled", "interrupted"}:
+                    clock = db.get_one(Clock, "discovery")
+                    clock.due = ctx.discovery_due
                 compact_history(db)
             await asyncio.sleep(0)

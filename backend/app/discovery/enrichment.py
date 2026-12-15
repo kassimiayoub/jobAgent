@@ -7,6 +7,7 @@ from urllib.parse import unquote, urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator
 
+from app.discovery.availability import explicit_closure, record_evidence
 from app.discovery.duplicates import canonical_employer
 from app.discovery.rules import relevance_priority, safe_url
 
@@ -79,6 +80,8 @@ def apply_owner_enrichment(job, data):
     for name, value in changes.items():
         if name not in {"title", "company", "location"} or value is not None:
             setattr(job, name, value)
+    if changes.get("company"):
+        job.company_source = "owner"
     if "employer_url" in changes:
         job.employer_canonical = canonical_employer(job.employer_url)
     if not job.requisition:
@@ -87,5 +90,7 @@ def apply_owner_enrichment(job, data):
         job.description = description.replace("\r\n", "\n")
         job.description_is_snippet = False
         job.description_source = "owner"
+        if explicit_closure(description):
+            record_evidence(job, closed=True, source="owner")
     job.priority = relevance_priority(job.title, job.description)
     job.enriched_at = datetime.now(UTC).replace(tzinfo=None)

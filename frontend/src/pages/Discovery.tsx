@@ -37,8 +37,7 @@ function useAction() {
 }
 
 const availabilityLabels = {
-  unavailable: "Marked unavailable", stale: "Potentially stale", incomplete: "Incomplete listing",
-  provider_seen: "Seen in the provider feed", unverified: "Availability unverified",
+  closed: "Closed", open: "Verified open", potentially_stale: "Potentially stale", unverified: "Availability unverified",
 }
 
 function sourceName(source?: string) {
@@ -82,7 +81,7 @@ export function JobDetails({ id }: { id: string }) {
       <Card className="panel job-hero">
         <div className="job-hero-content">
           <CompanyMark name={job.company} />
-          <div><div className="toolbar"><Badge>{contract}</Badge><Badge tone={job.availability === "unavailable" || job.freshness === "stale" ? "warning" : "neutral"} dot>{availabilityLabels[job.availability ?? "unverified"]}</Badge></div>
+          <div><div className="toolbar"><Badge>{contract}</Badge><Badge tone={job.availability === "closed" || job.freshness === "stale" ? "warning" : "neutral"} dot>{availabilityLabels[job.availability ?? "unverified"]}</Badge></div>
             <h1>{job.title}</h1>
             <p className="company-line">{job.company || "Employer unspecified"} <span>·</span> {job.location || "Location unspecified"}</p>
           </div>
@@ -91,7 +90,9 @@ export function JobDetails({ id }: { id: string }) {
           <div><dt>Discovered</dt><dd>{job.discovered_at ? new Date(job.discovered_at).toLocaleDateString() : "Date unavailable"}</dd></div>
           <div><dt>Published</dt><dd>{job.published ?? "Date unavailable"}</dd></div>
           <div><dt>Source</dt><dd>{sourceName(job.source)}</dd></div>
-          <div><dt>Last seen in source</dt><dd>{job.last_verified ? new Date(job.last_verified).toLocaleDateString() : "Unverified"}</dd></div>
+          <div><dt>Last seen in source</dt><dd>{job.last_seen ? new Date(job.last_seen).toLocaleDateString() : "Unverified"}</dd></div>
+          <div><dt>Availability checked</dt><dd>{job.availability_verified_at ? new Date(job.availability_verified_at).toLocaleString() : "Date unavailable"}{job.availability_source ? ` · ${job.availability_source === "owner" ? "Owner review" : sourceName(job.availability_source)}` : ""}</dd></div>
+          {job.original_company && job.original_company !== job.company && <div><dt>Employer label from source</dt><dd>{job.original_company}</dd></div>}
           {job.jooble_updated && <div><dt>Updated by Jooble</dt><dd>{job.jooble_updated_local
             ? job.jooble_updated.replace("T", " ") + " · timezone unspecified" : new Date(job.jooble_updated).toLocaleString()}</dd></div>}
           {job.jooble_origin && <div><dt>Original source reported by Jooble</dt><dd>{job.jooble_origin}</dd></div>}
@@ -104,8 +105,8 @@ export function JobDetails({ id }: { id: string }) {
             {job.employer_url ? "Open employer posting" : job.source === "jooble" ? "Open Jooble listing" : "Original application link"} <ArrowUpRight size={16} aria-hidden="true" />
           </a>}
           {job.jooble_url && (job.source !== "jooble" || job.employer_url) && <a className="button" href={job.jooble_url} target="_blank" rel="noopener noreferrer">Also listed on Jooble</a>}
-          <TrackApplication job={id}/>
-          <button disabled={action.isPending} onClick={() => action.mutate({
+          {job.availability !== "closed" && <TrackApplication job={id}/>}
+          <button disabled={action.isPending || (job.availability === "closed" && job.state !== "shortlisted")} onClick={() => action.mutate({
             path: "/jobs/" + id + "/state", body: { state: job.state === "shortlisted" ? "discovered" : "shortlisted" },
           })}><Bookmark size={15} aria-hidden="true" />{job.state === "shortlisted" ? "Remove from shortlist" : "Shortlist"}</button>
           <details className="job-more"><summary>More actions</summary><div className="toolbar">
@@ -113,8 +114,13 @@ export function JobDetails({ id }: { id: string }) {
               path: "/jobs/" + id + "/state", body: { state: job.state === "dismissed" ? "discovered" : "dismissed" },
             })}>{job.state === "dismissed" ? "Restore" : "Dismiss"}</button>
             <button disabled={action.isPending} onClick={() => action.mutate({
-              path: "/jobs/" + id + "/availability", body: { unavailable: job.availability !== "unavailable" },
-            })}>{job.availability === "unavailable" ? "Clear unavailable status" : "Mark unavailable"}</button>
+              path: "/jobs/" + id + "/availability", body: { unavailable: true },
+            })}>Confirm closed</button>
+            <button disabled={action.isPending} onClick={() => {
+              if (window.confirm("Have you checked that the original posting is currently accepting applications?")) {
+                action.mutate({ path: "/jobs/" + id + "/availability", body: { unavailable: false } })
+              }
+            }}>Confirm open from original posting</button>
             <Link className="button" to={"/cv-studio?job=" + id}>Open optional CV Studio</Link>
           </div></details>
         </div>
@@ -642,7 +648,7 @@ function OtherSources() {
         <li><a href="https://www.indeed.com/help/job-seekers/articles/204488890-starting-stopping-and-managing-job-alerts" target="_blank" rel="noreferrer">Indeed native alerts</a> · manual import</li>
         <li>ReKrute, Emploi.ma, Stagiaires.ma, ANAPEC and other employer sites · manual import</li>
       </ul>
-      <p>Direct job search requires authorized access. Automatic Gmail alert ingestion is gated pending provider and Google API permission.</p>
+      <p>Direct job search requires authorized access. Inbox can save a listing you review when its alert includes a direct link, title, employer and location.</p>
     </details>
   )
 }
@@ -656,12 +662,12 @@ function completedQueries(run: Run) {
 }
 
 function ListingStatus({ job }: { job: Listing }) {
-  return <Badge tone={job.freshness === "unknown" || job.freshness === "stale" || job.availability === "unavailable" || job.availability === "incomplete" ? "warning" :
+  return <Badge tone={job.freshness === "unknown" || job.freshness === "stale" || job.availability === "closed" ? "warning" :
     job.state === "shortlisted" ? "success" : "neutral"}>{
-      job.availability === "unavailable" || job.availability === "incomplete" || job.availability === "stale" ? availabilityLabels[job.availability] :
+      job.availability === "closed" || job.availability === "potentially_stale" ? availabilityLabels[job.availability] :
       job.state === "shortlisted" ? "Shortlisted" : job.state === "dismissed" ? "Dismissed" :
       job.relevance === "uncertain" ? "Needs information" : job.relevance === "irrelevant" ? "Irrelevant" :
-      job.relevance === "not_internship" ? "Not an internship" : job.relevance === "potential" ? "Potential" : "Relevant"
+      job.relevance === "not_internship" ? "Not an internship" : job.relevance === "transition" ? "Career transition" : job.relevance === "potential" ? "Related technical" : "Direct software"
   }</Badge>
 }
 
@@ -790,10 +796,11 @@ export function Discovery() {
           <label>
             Relevance
             <select value={filters.relevance} onChange={(e) => filter("relevance", e.target.value)}>
-              <option value="useful">Relevant and potential</option>
+              <option value="useful">Active direct and related</option>
               <option value="all">All saved opportunities</option>
               <option value="relevant">Relevant</option>
-              <option value="potential">Potential</option>
+              <option value="potential">Related technical</option>
+              <option value="transition">Career transition</option>
               <option value="uncertain">Needs more information</option>
               <option value="irrelevant">Irrelevant</option>
               <option value="not_internship">Not an internship</option>
@@ -842,8 +849,8 @@ export function Discovery() {
                 <td data-label="Opportunity"><div className="table-opportunity"><CompanyMark name={job.company} /><div>
                   <Link to={"/jobs/" + job.id}>{job.title}</Link><small>{job.company}</small></div></div></td>
                 <td data-label="Location">{job.location || "Unspecified"}</td>
-                <td data-label="Published">{job.published ?? "Unknown"}{job.freshness === "stale" && <small>Potentially stale</small>}</td>
-                <td data-label="Source">{sourceName(job.source)}{job.last_verified && <small>Seen {new Date(job.last_verified).toLocaleDateString()}</small>}</td>
+                <td data-label="Published">{job.published ?? "Unknown"}<small>{availabilityLabels[job.availability ?? "unverified"]}</small></td>
+                <td data-label="Source">{sourceName(job.source)}{job.last_seen && <small>Seen {new Date(job.last_seen).toLocaleDateString()}</small>}</td>
                 <td data-label="Status"><ListingStatus job={job} /></td>
                 <td data-label="Match"><MatchBadge job={job} /></td>
                 <td data-label="Actions"><ListingActions job={job} action={cancel} disabled={batch.isPending} /></td>
@@ -885,7 +892,7 @@ export function Discovery() {
                 Resume unfinished queries
               </button>}
 
-            {r.status === "running" && (
+            {["running", "paused", "interrupted"].includes(r.status) && (
               <button
                 disabled={cancel.isPending}
                 onClick={() => cancel.mutate({ path: "/searches/" + r.id + "/cancel", body: {} })}

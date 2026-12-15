@@ -29,7 +29,11 @@ export type Listing = {
   url: string
   source: string
   state: string
-  last_verified?: string | null
+  last_seen?: string | null
+  availability_verified_at?: string | null
+  availability_source?: string | null
+  original_company?: string | null
+  company_source?: string | null
   discovered_at?: string | null
   enriched_at?: string | null
   employer_url?: string | null
@@ -46,9 +50,9 @@ export type Listing = {
   duplicate_candidates?: { id: number; title: string; location: string; source: string;
     reason: string; status: "possible" | "confirmed" | "separate" }[]
   description_is_snippet?: boolean
-  availability?: "unavailable" | "stale" | "incomplete" | "provider_seen" | "unverified"
+  availability?: "closed" | "open" | "potentially_stale" | "unverified"
   freshness: "recent" | "stale" | "unknown"
-  relevance: "relevant" | "potential" | "irrelevant" | "uncertain" | "not_internship"
+  relevance: "relevant" | "potential" | "transition" | "irrelevant" | "uncertain" | "not_internship"
   match_score?: number | null
   analysis?: Analysis | null
   analysis_state?: "current" | "stale" | "pending"

@@ -67,11 +67,11 @@ def test_api_discovery(client):
         BASE + "/jobs", params={"q": "backend", "location": "Casa"}
     ).json()["items"][0]
     assert job["skills"] == ["Python"] and job["priority"] > 0
-    assert job["availability"] == "provider_seen" and job["last_verified"]
+    assert job["availability"] == "unverified" and job["last_seen"] and job["availability_verified_at"] is None
     path = BASE + f"/jobs/{job['id']}"
-    assert client.post(path + "/availability", json={"unavailable": True}).json()["availability"] == "unavailable"
-    assert client.get(path).json()["availability"] == "unavailable"
-    assert client.post(path + "/availability", json={"unavailable": False}).json()["availability"] == "provider_seen"
+    assert client.post(path + "/availability", json={"unavailable": True}).json()["availability"] == "closed"
+    assert client.get(path).json()["availability"] == "closed"
+    assert client.post(path + "/availability", json={"unavailable": False}).json()["availability"] == "open"
 
     path = BASE + "/jobs/" + str(job["id"])
     assert client.get(path).json()["original_description"] == ROW["description"]

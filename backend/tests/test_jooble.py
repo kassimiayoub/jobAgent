@@ -125,7 +125,7 @@ def test_quota_shared_by_test_and_discovery_and_resumes_next_utc_day(client, cre
     assert len(calls) == 2 and calls[1] == ("jooble", "Stage PFE informatique", "Maroc", 0)
     assert client.get(BASE + "/sources").json()["jooble"]["used"] == 1
     job, = client.get(BASE + "/jobs").json()["items"]
-    assert job["published"] is None and job["freshness"] == "unknown" and job["availability"] == "incomplete"
+    assert job["published"] is None and job["freshness"] == "unknown" and job["availability"] == "unverified" and job["availability_verified_at"] is None
     assert job["jooble_url"] == LINK and job["jooble_origin"] == "example.test"
     assert client.get(BASE + "/stats").json()["review"] == 1
     assert KEY not in json.dumps([run, job, response])

@@ -93,14 +93,24 @@ def test_scheduler_controls_and_cooldown(client):
     c.app.state.discovery.fetch = forbidden
     control(c, "start")
     run = status(c)["history"][0]
-    wait(c, run["id"], active=True)
-    assert c.post(BASE + "/run", json={}).status_code == 409
+    assert wait(c, run["id"])["status"] == "partial"
+    search = c.get(DISC + "/searches").json()[0]
+    assert search["status"] == "paused" and search["reports"][0]["next_offset"] == 0
     control(c, "pause")
-    assert wait(c, run["id"])["status"] == "cancelled"
-    assert c.get(DISC + "/searches").json()[0]["status"] == "paused"
+    assert c.post(BASE + "/run", json={}).status_code == 409
     control(c, "resume")
     assert c.post(BASE + "/run", json={"task": "preparation"}).status_code == 409
+    with Session(c.app.state.engine) as db, db.begin():
+        db.get_one(SourceLimit, "arbeitnow").available = 0
+        from app.discovery.models import Search
+        search_row = db.get_one(Search, search["id"])
+        search_row.reports = [search_row.reports[0] | {"deferred_until": 0}]
+    async def in_flight(*args):
+        await asyncio.Event().wait()
+    c.app.state.discovery.fetch = in_flight
     key = launch(c, "discovery")
+    wait(c, key, active=True)
+    assert c.post(BASE + "/run", json={}).status_code == 409
     control(c, "cancel")
     assert wait(c, key)["status"] == "cancelled"
 

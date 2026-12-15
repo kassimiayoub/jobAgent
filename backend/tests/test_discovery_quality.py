@@ -18,9 +18,9 @@ from test_profile import client, directory
     ("Supply Chain Internship", "Coordinate logistics and inventory.", "irrelevant"),
     ("Industrial Engineering Intern", "Improve assembly and mechanical tooling.", "irrelevant"),
     ("Stage informatique pour la supply chain", "Développer une API pour piloter le stock.", "relevant"),
-    ("Automotive Engineering Intern", "Implement test scripts for an FPGA platform.", "potential"),
+    ("Automotive Engineering Intern", "Implement test scripts for an FPGA platform.", "relevant"),
     ("Ingénieur logiciel embarqué PFE", "", "relevant"),
-    ("Stage assurance qualité", "Tester des logiciels et automatiser les campagnes.", "potential"),
+    ("Stage assurance qualité", "Tester des logiciels et automatiser les campagnes.", "relevant"),
     ("Stage PFE 2027", "An opportunity to explore several departments.", "uncertain"),
     ("Industrial Engineering Junior", "A prior internship is welcome.", "not_internship"),
 ])

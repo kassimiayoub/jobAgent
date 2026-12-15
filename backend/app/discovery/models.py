@@ -40,6 +40,10 @@ class Job(Base):
     jooble_updated: Mapped[datetime | None]
     jooble_updated_local: Mapped[bool] = mapped_column(server_default=text("0"))
     description_is_snippet: Mapped[bool] = mapped_column(server_default=text("0"))
+    original_company: Mapped[str | None]
+    company_source: Mapped[str | None]
+    availability_verified_at: Mapped[datetime | None]
+    availability_source: Mapped[str | None]
     unavailable: Mapped[bool] = mapped_column(server_default=text("0"))
     has_description = column_property(func.length(func.trim(description)) > 0)
     priority: Mapped[int] = mapped_column(index=True)
@@ -62,6 +66,7 @@ class Search(Base):
     config: Mapped[dict] = mapped_column(JSON)
     reports: Mapped[list] = mapped_column(JSON)
     current: Mapped[str | None]
+    agent_batch: Mapped[int | None]
     jooble_requests: Mapped[int] = mapped_column(server_default=text("0"))
 
 
