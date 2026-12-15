@@ -379,3 +379,6 @@ main .toast button { min-height: 29px; padding: 2px 8px; }
 .wording-item textarea {width:100%}
 
 .email-version-body {white-space:pre-wrap;overflow-wrap:anywhere}
+.wording-item summary .badge {margin-inline-start:0.4em}
+.wording-select {display:inline-flex;align-items:center;gap:0.5em}
+.profile-record p,.profile-skill p {overflow-wrap:anywhere;white-space:pre-wrap}

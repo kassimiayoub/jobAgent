@@ -4,6 +4,8 @@ export type ReviewStatus = "ready" | "equivalent" | "partial" | "duplicate" | "c
 export type ProfileItem = Fact & {id:number; source:string; status?:ReviewStatus; matches?:number[]}
 export type ProfileData = {
   revision:number; entries:ProfileItem[]; proposals:ProfileItem[]; completeness:number
+  skill_groups?: {label: string; skills: {name: string; ids: number[]}[]}[]
+  education_display?: Record<number, {title: string; institution?: string; location?: string; dates?: string}>
   missing:string[]; language_review?:number[]; pdfs:{id:number; label:string}[]
 }
 export class ProfileError extends Error {

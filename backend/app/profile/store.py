@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.database import Activity
 from app.profile.models import CV, Item, Master
+from app.profile.presentation import education_display, skill_groups
 from app.profile.languages import needs_language_review, programming_name
 from app.profile.review import LOCAL_PROJECT_SOURCE, fingerprint, relationship, review_queue
 from app.profile.schema import Approve, Attachment, CATALOG, CORE, Proposal, Record, Save, Snapshot
@@ -41,6 +42,8 @@ def snapshot(engine) -> Snapshot:
         if not present.intersection({"skill","programming","framework"}):
             missing.append("Technical skill, framework or programming language")
         return Snapshot(revision=db.get_one(Master, 1).revision, entries=entries,
+                        skill_groups=skill_groups(entries),
+                        education_display={r.id: education_display(r) for r in entries if r.section == "education"},
                         language_review=[r.id for r in entries if r.section == "language" and needs_language_review(r.value)],
                         proposals=review_queue(db),
                         pdfs=[Attachment.model_validate(p, from_attributes=True) for p in db.scalars(select(CV))],

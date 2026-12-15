@@ -1,4 +1,4 @@
-from sqlalchemy import JSON, CheckConstraint, ForeignKey, LargeBinary, String
+from sqlalchemy import JSON, CheckConstraint, ForeignKey, LargeBinary, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 from app.database import Base
 
@@ -27,3 +27,13 @@ class CV(Base):
     profile_id: Mapped[int] = mapped_column(ForeignKey("master_profile.id"), default=1)
     label: Mapped[str]
     content: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
+
+
+class LocalizedDraft(Base):
+    __tablename__ = "profile_localized_draft"
+    __table_args__ = (CheckConstraint("language IN ('fr', 'en')", name="ck_localization_language"),)
+
+    item_id: Mapped[int] = mapped_column(ForeignKey("profile_item.id", ondelete="CASCADE"), primary_key=True)
+    language: Mapped[str] = mapped_column(String(2), primary_key=True)
+    wording: Mapped[str] = mapped_column(Text)
+    evidence_hash: Mapped[str] = mapped_column(String(64))

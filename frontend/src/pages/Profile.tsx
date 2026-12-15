@@ -29,9 +29,9 @@ export function Profile() {
   const [notice,setNotice] = useState("")
   const [group,setGroup] = useState("Identity")
   const location = useLocation()
-  const [tab,setTab] = useState(location.hash === "#localization" ? "Localization" : "Verified profile")
+  const [tab,setTab] = useState(location.hash.startsWith("#localization") ? "Localization" : "Verified profile")
   useEffect(() => {
-    if (location.hash === "#localization") setTab("Localization")
+    if (location.hash.startsWith("#localization")) setTab("Localization")
   }, [location.hash])
   const [target,setTarget] = useState("")
   const [key,setKey] = useState("")
@@ -73,7 +73,7 @@ export function Profile() {
   }
   const evidence = [
     ["Education", ["education"]], ["Experience", ["experience"]], ["Projects", ["project"]],
-    ["Personal project responsibilities", ["project"]], ["Technical skills", ["skill", "framework", "programming"]],
+    ["Projects with responsibility notes", ["project"]], ["Technical skills", ["skill", "framework", "programming"]],
   ] as const
   return <div className="profile"><Card className="panel completeness"><header><div><h2>Core profile completeness</h2><div className="toolbar"><Badge tone="success">{data.entries.length} verified entries</Badge><Badge tone={data.proposals.length ? "warning" : "neutral"}>{data.proposals.length} pending review</Badge></div></div><strong>{data.completeness}%</strong></header>
     <progress max={100} value={data.completeness} aria-label="Core profile completeness"/>
@@ -81,9 +81,9 @@ export function Profile() {
     <h3 className="profile-evidence-heading">Professional evidence coverage</h3>
     <div className="toolbar">{evidence.map(([label, keys]) => {
       const values = data.entries.filter(item => keys.some(key => key === item.section) &&
-        (label !== "Personal project responsibilities" || item.fields.responsibilities?.trim()))
+        (label !== "Projects with responsibility notes" || item.fields.responsibilities?.trim()))
       const count = label === "Technical skills"
-        ? new Set(values.map(item => item.value.trim().toLowerCase())).size : values.length
+        ? (data.skill_groups?.reduce((total, group) => total + group.skills.length, 0) ?? new Set(values.map(item => item.value.trim().toLowerCase())).size) : values.length
       return <Badge key={label} tone={count ? "neutral" : "warning"}>{label} · {count}</Badge>
     })}</div></Card>
     <div className="profile-tabs">{["Verified profile","Localization","Import & review"].map(t=><button key={t} aria-pressed={t===tab} onClick={()=>{setTab(t);setError("");setNotice("")}}>{t}{t.startsWith("Import") && !!data.proposals.length && " ("+data.proposals.length+")"}</button>)}
@@ -93,29 +93,53 @@ export function Profile() {
           ()=>downloadProfileFile("/markdown/export","PROFILE.md"),"Verified profile exported"
         )}><CheckCheck size={16}/> Export profile as Markdown</button></header>
       <div className="group-picker">{groups.map(g=><button key={g} aria-pressed={g===group} onClick={()=>setGroup(g)}>{g}</button>)}</div>
+      {group === "Skills & languages" && !!data.skill_groups?.length && <section className="profile-section">
+        <h3>Verified technical skills</h3>
+        <p>Project technology lists and contributions are available under Projects.</p>
+        {data.skill_groups.map(family => <details className="wording-group" key={family.label}>
+          <summary>{family.label} ({family.skills.length})</summary>
+          <div className="profile-skill-list">{family.skills.map(skill => <details className="profile-skill" key={skill.name}>
+            <summary>{skill.name}</summary>
+            {skill.ids.map(id => data.entries.find(item => item.id === id)).map(item => item && <div key={item.id}>
+              <p>{item.value} · {item.source}</p>{item.fields.details && <p>{item.fields.details}</p>}
+              <div className="profile-actions"><button disabled={busy} onClick={() => open(item, "edit")}>Edit source entry</button>
+                <button disabled={busy} onClick={() => { if (window.confirm("Delete this verified entry?")) remove("/entries/" + item.id, "Entry deleted") }}>Delete source entry</button></div>
+            </div>)}
+          </details>)}</div>
+        </details>)}
+      </section>}
       {sections.filter(s=>s.group===group).map(s=>{
-        const records=data.entries.filter(i=>i.section===s.key)
+        const grouped = !!data.skill_groups?.length && ["skill", "framework", "programming"].includes(s.key)
+        const records = grouped ? [] : data.entries.filter(i=>i.section===s.key)
         const compact = s.group === "Skills & languages"
         const structured = s.group === "Projects" || s.group === "Background"
         const controls = (i: ProfileItem) => <div className="profile-actions"><button disabled={busy} onClick={()=>open(i,"edit")}>Edit</button>
           <button disabled={busy} onClick={()=>{if(window.confirm("Delete this verified entry?")) remove("/entries/"+i.id,"Entry deleted")}}>Delete</button></div>
         return <section className="profile-section" key={s.key}><header><h3>{s.label}</h3>{(s.multiple || !records.length) && <button disabled={busy} aria-label={"Add "+s.label} onClick={()=>{setError("");setEditor({mode:"add",initial:{section:s.key,value:"",fields:{}},revision})}}><Plus size={14}/> Add</button>}</header>
-          {!records.length && <p>No verified entry.</p>}
+          {!records.length && !grouped && <p>No verified entry.</p>}
           <div className={compact ? "profile-skill-list" : structured ? "profile-record-grid" : undefined}>
           {records.map(i => compact ? <details className="profile-skill" key={i.id}>
             <summary>{i.value}</summary>
             <div>{Object.entries(i.fields).map(([k,v])=><p key={k}>{s.fields[k]} · {v}</p>)}
               {data.language_review?.includes(i.id) && <p>Check whether this belongs under Spoken language or Programming language.</p>}
-              <small>Source · {i.source}</small>{controls(i)}</div>
+              {s.key === "language" && !i.fields.level && !data.language_review?.includes(i.id) && <p>Proficiency awaits confirmation.</p>}
+            <small>Source · {i.source}</small>{controls(i)}</div>
           </details> : <article className={structured ? "profile-record" : undefined} key={i.id}>
-            <h4>{i.value}</h4>
-            {(i.fields.institution || i.fields.employer || i.fields.dates) && <small>{[i.fields.institution, i.fields.employer, i.fields.dates].filter(Boolean).join(" · ")}</small>}
-            {Object.entries(i.fields).filter(([k])=>!["institution","employer","dates"].includes(k)).map(([k,v])=>
+            <h4>{data.education_display?.[i.id]?.title ?? i.value}</h4>
+            {[data.education_display?.[i.id]?.institution ?? i.fields.institution, i.fields.employer,
+              data.education_display?.[i.id]?.location ?? i.fields.location,
+              data.education_display?.[i.id]?.dates ?? i.fields.dates].filter(Boolean).length > 0 &&
+              <small>{[data.education_display?.[i.id]?.institution ?? i.fields.institution, i.fields.employer,
+                data.education_display?.[i.id]?.location ?? i.fields.location,
+                data.education_display?.[i.id]?.dates ?? i.fields.dates].filter(Boolean).join(" · ")}</small>}
+            {Object.entries(i.fields).filter(([k])=>!["institution","employer","dates","location"].includes(k)).map(([k,v])=>
               <details key={k} open={["details","description","responsibilities","technologies"].includes(k)}>
                 <summary>{k==="features" ? "Project features" : s.fields[k]}</summary><p>{v}</p></details>)}
             <small>Source · {i.source}</small>{controls(i)}
           </article>)}</div></section>
-      })}</Card> : tab === "Localization" ? <LocalizationReview onSaved={() => {
+      })}</Card> : tab === "Localization" ? <LocalizationReview key={location.search + location.hash}
+        initialLanguage={new URLSearchParams(location.search).get("wording") === "en" ? "en" : "fr"}
+        focusId={Number(location.hash.match(/^#localization-(\d+)$/)?.[1]) || undefined} onSaved={() => {
         void client.invalidateQueries({queryKey:["profile"]})
       }} /> : <>
       <ProfileReviewQueue data={data} sections={sections} busy={busy} perform={perform} edit={item=>open(item,"review")}/>

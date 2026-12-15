@@ -14,8 +14,8 @@ SECTIONS = [
     ("location", "Current location", "Identity", False, {}),
     ("website", "Professional link", "Identity", True, {}),
     ("summary", "Professional summary", "Identity", False, LOCALIZATION),
-    ("education", "Education", "Background", True, {"institution":"Institution","dates":"Dates","details":"Details", **LOCALIZATION}),
-    ("experience", "Professional experience", "Background", True, {"employer":"Employer","dates":"Dates","details":"Responsibilities and achievements","responsibilities":"Responsibilities","technologies":"Technologies", **LOCALIZATION}),
+    ("education", "Education", "Background", True, {"institution":"Institution","location":"Location","dates":"Dates","details":"Details", **LOCALIZATION}),
+    ("experience", "Professional experience", "Background", True, {"employer":"Employer","location":"Location","dates":"Dates","details":"Responsibilities and achievements","responsibilities":"Responsibilities","technologies":"Technologies", **LOCALIZATION}),
     ("certification", "Certification", "Background", True, {"issuer":"Issuer","date":"Date","details":"Details"}),
     ("skill", "Technical skill", "Skills & languages", True, {"details":"Context"}),
     ("framework", "Framework", "Skills & languages", True, {"details":"Context"}),
@@ -103,6 +103,16 @@ class Attachment(Input):
     label: str
 
 
+class SkillPresentation(Input):
+    name: str
+    ids: list[int]
+
+
+class SkillGroup(Input):
+    label: str
+    skills: list[SkillPresentation]
+
+
 class Snapshot(Input):
     revision: int
     entries: list[Record]
@@ -111,3 +121,5 @@ class Snapshot(Input):
     completeness: int
     missing: list[str]
     language_review: list[int] = Field(default_factory=list)
+    skill_groups: list[SkillGroup] = Field(default_factory=list)
+    education_display: dict[int, dict[str, str]] = Field(default_factory=dict)

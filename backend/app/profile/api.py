@@ -10,15 +10,13 @@ from fastapi import APIRouter, HTTPException, Query, Request, Response, Security
 from fastapi.security import APIKeyHeader
 from sqlalchemy.orm import Session
 
-from app.profile import store
+from app.profile import localization as wording, store
 from app.profile.reference import Comparison, compare
 from app.profile.imports import PDF_LIMIT, github_candidates, pdf_candidates
 from app.profile.markdown import MARKDOWN_LIMIT, markdown_document, parse_markdown
 from app.profile.suggestion import Suggestion, suggest_section
 from app.profile.models import CV, Master
-from app.profile.localization import SECTIONS, needs_wording, review_items
-from app.profile.schema import Approve, CATALOG, Fact, GithubInput, Input, Reject, RejectionPreview, Save, Snapshot
-from pydantic import Field, ValidationError, model_validator
+from app.profile.schema import Approve, CATALOG, GithubInput, Reject, RejectionPreview, Save, Snapshot
 
 router = APIRouter(
     prefix="/api/profile", tags=["Profile"],
@@ -54,37 +52,20 @@ def localization(language: Literal["fr", "en"], request: Request):
     with Session(request.app.state.engine) as db:
         db.connection().exec_driver_sql("BEGIN")
         revision = db.get_one(Master, 1).revision
-        return {"revision": revision, "items": list(review_items(store.verified_entries(db, SECTIONS), language))}
+        records = store.verified_entries(db, wording.SECTIONS)
+        return {"revision": revision, "items": list(wording.review_items(db, records, language))}
 
 
-class LocalizedWording(Input):
-    id: int = Field(gt=0)
-    wording: str = Field(min_length=1, max_length=4000)
-
-
-class LocalizationReview(Input):
-    revision: int = Field(ge=0)
-    entries: list[LocalizedWording] = Field(min_length=1, max_length=50)
-
-    @model_validator(mode="after")
-    def distinct_ids(self):
-        if len({entry.id for entry in self.entries}) != len(self.entries):
-            raise ValueError("Review each entry once")
-        return self
+@router.post("/localization/drafts/batch", status_code=204)
+def stage_localization(data: wording.DraftBatch, request: Request):
+    with store.change(request.app.state.engine, "Localized wording drafts staged", data.revision) as db:
+        wording.stage(db, data.entries)
 
 
 @router.post("/localization/{language}", status_code=204)
-def approve_localization(language: Literal["fr", "en"], data: LocalizationReview, request: Request):
+def approve_localization(language: Literal["fr", "en"], data: wording.LocalizationReview, request: Request):
     with store.change(request.app.state.engine, "Localized profile wording reviewed", data.revision) as db:
-        for entry in data.entries:
-            row = store.item(db, entry.id, True)
-            if not needs_wording(row, language) or not entry.wording.strip():
-                raise HTTPException(409, "This entry is no longer awaiting wording review.")
-            try:
-                row.fields = Fact(section=row.section, value=row.value,
-                                  fields=row.fields | {"wording_" + language: entry.wording}).fields
-            except ValidationError:
-                raise HTTPException(422, "The proposed wording does not fit this verified entry.") from None
+        wording.approve(db, language, data.entries)
 
 
 @router.post("/entries", status_code=204)

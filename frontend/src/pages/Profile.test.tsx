@@ -111,3 +111,35 @@ it("stages localized wording and saves only after explicit review", async () => 
   fireEvent.click(screen.getByRole("button", { name: "Confirm and save reviewed wording (1)" }))
   await waitFor(() => expect(posts).toEqual([{ revision: 7, entries: [{ id: 12, wording: "J’ai écrit des tests en Python." }] }]))
 })
+
+it("shows persisted drafts without selecting them for approval", async () => {
+  const posts: unknown[] = []
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    if (url.endsWith("/sections")) return Response.json([])
+    if (url.includes("/localization/")) {
+      if (init.method === "POST") {
+        posts.push(JSON.parse(String(init.body)))
+        return new Response(null, { status: 204 })
+      }
+      return Response.json({ revision: 9, items: [{
+        id: 12, title: "Example project", section: "project", source: "Manual entry",
+        evidence: { responsibilities: "Wrote tests in Python." }, other_wording: "", suggestion: "",
+        draft: url.endsWith("/fr") ? "J’ai écrit des tests en Python." : "I wrote tests in Python.",
+        status: "pending",
+      }] })
+    }
+    return Response.json({ revision: 9, entries: [], proposals: [], missing: [], pdfs: [], completeness: 0 })
+  })
+  mount()
+  fireEvent.click(await screen.findByRole("button", { name: "Localization" }))
+  const french = await screen.findByLabelText("Draft wording for Example project") as HTMLTextAreaElement
+  expect(french.value).toBe("J’ai écrit des tests en Python.")
+  expect((screen.getByRole("button", { name: "Confirm and save reviewed wording (0)" }) as HTMLButtonElement).disabled).toBe(true)
+  fireEvent.change(screen.getByLabelText("Review language"), { target: { value: "en" } })
+  await waitFor(() => expect((screen.getByLabelText("Draft wording for Example project") as HTMLTextAreaElement).value).toBe("I wrote tests in Python."))
+  fireEvent.change(screen.getByLabelText("Draft wording for Example project"), { target: { value: "I wrote integration tests in Python." } })
+  fireEvent.click(screen.getByRole("button", { name: "Save as draft" }))
+  await waitFor(() => expect(posts).toEqual([{ revision: 9, entries: [{
+    id: 12, language: "en", wording: "I wrote integration tests in Python.",
+  }] }]))
+})
