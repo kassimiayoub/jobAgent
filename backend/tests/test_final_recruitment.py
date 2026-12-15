@@ -167,7 +167,7 @@ def test_reclassify_preserves_review_and_explicit_native_import(client, monkeypa
     rows = [
         ("Pourquoi le mail de remerciement est utile après un entretien d’embauche", "", "interview", False),
         ("Quatre conseils pour réussir sa lettre de motivation et décrocher un entretien", "", "interview", True),
-        ("Nouvelles offres à Rabat", "Poste: Stage développement backend\nEmployeur: Atelier Exemple\nLieu: Rabat\nhttps://www.linkedin.com/jobs/view/123456", "job_alert", False),
+        ("Nouvelles offres à Rabat", "Poste: Stage développement backend · Employeur: Atelier Exemple · Lieu: Rabat https://www.linkedin.com/jobs/view/123456", "job_alert", False),
         ("Téléchargez notre application mobile", "", "response", False),
     ]
     with Session(client.app.state.engine) as db, db.begin():

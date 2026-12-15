@@ -224,8 +224,8 @@ def education_phrase(record, language):
 def education_statement(phrase, french):
     if not phrase:
         return ""
-    return sentence(phrase.replace("Ma formation en ", "Je me forme en ", 1)
-                    if french else phrase.replace("My training in ", "My training is in ", 1))
+    return sentence(phrase.replace("Ma formation en ", "Mon parcours comprend une formation en ", 1)
+                    if french else phrase.replace("My training in ", "My background includes training in ", 1))
 
 def role_summary(options, plan):
     french = options.language == "fr"

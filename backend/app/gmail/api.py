@@ -268,12 +268,17 @@ def native_lead(message):
                 links.add(canonical)
     if len(links) != 1:
         return None
+    labels = {
+        "title": r"title|position|poste|intitulé",
+        "company": r"company|employer|entreprise|employeur",
+        "location": r"location|lieu|localisation",
+    }
+    boundary = "|".join(labels.values())
     fields = {}
-    for field, names in (("title", r"title|position|poste|intitulé"),
-                         ("company", r"company|employer|entreprise|employeur"),
-                         ("location", r"location|lieu|localisation")):
-        matches = re.findall(rf"(?im)^\s*(?:{names})\s*:\s*([^\n]{{1,150}})$", message.excerpt)
-        if len(matches) != 1:
+    for field, names in labels.items():
+        pattern = rf"(?i)(?:^|[\s|·])(?:{names})[ \t]*:[ \t]*([^\n|·]{{1,150}}?)(?=[ \t]+(?:(?:{boundary})[ \t]*:|https://)|[\n|·]|$)"
+        matches = re.findall(pattern, message.excerpt)
+        if len(matches) != 1 or not matches[0].strip():
             return None
         fields[field] = matches[0].strip()
     company, _ = normalized_employer(fields["company"], fields["title"], "")
@@ -442,7 +447,9 @@ def material(db, owner, content, request):
             reference = original.facts.get("reference")
         if reference:
             thread = original.thread
-        if original.category in (BROADCAST | {"unrelated"}) or original.application_id != content.application_id:
+        if (original.category in (BROADCAST | {"unrelated"})
+                or not original.confirmed and legacy_broadcast(original)
+                or original.application_id != content.application_id):
             raise HTTPException(409, "Review the message association before replying.")
     manifest = []
     kinds = set()
