@@ -1,8 +1,10 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
+import { useLocation } from "react-router-dom"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { CheckCheck, FileText, Github, LockKeyhole, Plus } from "lucide-react"
 import { Card } from "@/components/ui/card"
 import { Badge, Skeleton } from "@/components/ui/workspace"
+import { LocalizationReview } from "@/components/LocalizationReview"
 import { MarkdownImport } from "@/components/MarkdownImport"
 import { ProfileReviewQueue } from "@/components/ProfileReviewQueue"
 import { ProfileEditor, type Editing } from "@/components/ProfileEditor"
@@ -26,7 +28,11 @@ export function Profile() {
   const [error,setError] = useState("")
   const [notice,setNotice] = useState("")
   const [group,setGroup] = useState("Identity")
-  const [tab,setTab] = useState("Verified profile")
+  const location = useLocation()
+  const [tab,setTab] = useState(location.hash === "#localization" ? "Localization" : "Verified profile")
+  useEffect(() => {
+    if (location.hash === "#localization") setTab("Localization")
+  }, [location.hash])
   const [target,setTarget] = useState("")
   const [key,setKey] = useState("")
   const [reference,setReference] = useState<ReferenceComparison>()
@@ -80,7 +86,7 @@ export function Profile() {
         ? new Set(values.map(item => item.value.trim().toLowerCase())).size : values.length
       return <Badge key={label} tone={count ? "neutral" : "warning"}>{label} · {count}</Badge>
     })}</div></Card>
-    <div className="profile-tabs">{["Verified profile","Import & review"].map(t=><button key={t} aria-pressed={t===tab} onClick={()=>{setTab(t);setError("");setNotice("")}}>{t}{t.startsWith("Import") && !!data.proposals.length && " ("+data.proposals.length+")"}</button>)}
+    <div className="profile-tabs">{["Verified profile","Localization","Import & review"].map(t=><button key={t} aria-pressed={t===tab} onClick={()=>{setTab(t);setError("");setNotice("")}}>{t}{t.startsWith("Import") && !!data.proposals.length && " ("+data.proposals.length+")"}</button>)}
       <button disabled={busy} onClick={()=>void perform(async()=>{await profileRequest("/lock",{method:"POST",body:""});client.clear();window.location.reload()},"")}>Lock profile</button></div>
     {!editor && error && <p role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}
     {tab==="Verified profile" ? <Card className="panel"><header><h2>Master profile</h2><button disabled={busy} onClick={()=>void perform(
@@ -109,7 +115,9 @@ export function Profile() {
                 <summary>{k==="features" ? "Project features" : s.fields[k]}</summary><p>{v}</p></details>)}
             <small>Source · {i.source}</small>{controls(i)}
           </article>)}</div></section>
-      })}</Card> : <>
+      })}</Card> : tab === "Localization" ? <LocalizationReview onSaved={() => {
+        void client.invalidateQueries({queryKey:["profile"]})
+      }} /> : <>
       <ProfileReviewQueue data={data} sections={sections} busy={busy} perform={perform} edit={item=>open(item,"review")}/>
       <Card className="panel"><h2>Reference CVs</h2>
         <p>Compare the French and English PDFs in the private reference-cvs folder with verified entries.</p>

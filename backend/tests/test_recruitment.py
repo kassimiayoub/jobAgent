@@ -107,7 +107,9 @@ def test_planned_evidence_and_quality_status_through_documents_api(client):
     raw_pdf = client.get(f"{base}/{cv['id']}/file").raise_for_status().content
     from subprocess import check_output
     text = check_output(["pdftotext", "-", "-"], input=raw_pdf).decode()
-    assert all(item in text for item in ("Stage · DevOps", "Docker", "Nginx", "Python"))
+    assert all(item in text for item in ("Stage · DevOps", "Docker", "Beacon"))
+    assert "Nginx" not in text and "Python" not in text
+    assert "Technologies utilisées en projet" in text
 
     letter, _, result = prepare_and_save("letter")
     assert not result["quality_issues"]

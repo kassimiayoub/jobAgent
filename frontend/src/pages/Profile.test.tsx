@@ -1,10 +1,11 @@
 import { afterEach, expect, it, vi } from "vitest"
 import { cleanup, render, screen, fireEvent, waitFor } from "@testing-library/react"
 import { QueryClientProvider, QueryClient } from "@tanstack/react-query"
+import { MemoryRouter } from "react-router-dom"
 import { Profile } from "./Profile"
 
 afterEach(()=>{cleanup();vi.unstubAllGlobals()})
-function mount(){render(<QueryClientProvider client={new QueryClient()}><Profile/></QueryClientProvider>)}
+function mount(){render(<QueryClientProvider client={new QueryClient()}><MemoryRouter><Profile/></MemoryRouter></QueryClientProvider>)}
 it("keeps the profile behind the local unlock form",async()=>{
   vi.stubGlobal("fetch",async()=>Response.json({detail:"Locked"},{status:401}))
   mount()
@@ -84,4 +85,29 @@ it("filters and previews the exact selected proposals before bulk rejection", as
   fireEvent.click(confirmation)
   expect(await screen.findByText("Selected proposals rejected")).toBeTruthy()
   expect(requests[1]).toEqual({path:"/api/profile/proposals/reject",body:{revision:7,ids:[3],preview_token:"preview-id"}})
+})
+
+it("stages localized wording and saves only after explicit review", async () => {
+  const posts: unknown[] = []
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    if (url.endsWith("/sections")) return Response.json([])
+    if (url.endsWith("/localization/fr")) {
+      if (init.method === "POST") {
+        posts.push(JSON.parse(String(init.body)))
+        return new Response(null, { status: 204 })
+      }
+      return Response.json({ revision: 7, items: [{
+        id: 12, title: "Example project", section: "project", source: "Manual entry",
+        evidence: { responsibilities: "Wrote tests in Python." },
+        other_wording: "", suggestion: "J’ai écrit des tests en Python.",
+      }] })
+    }
+    return Response.json({ revision: 7, entries: [], proposals: [], missing: [], pdfs: [], completeness: 0 })
+  })
+  mount()
+  fireEvent.click(await screen.findByRole("button", { name: "Localization" }))
+  fireEvent.click(await screen.findByRole("button", { name: "Use suggestion in editor" }))
+  expect(posts).toHaveLength(0)
+  fireEvent.click(screen.getByRole("button", { name: "Confirm and save reviewed wording (1)" }))
+  await waitFor(() => expect(posts).toEqual([{ revision: 7, entries: [{ id: 12, wording: "J’ai écrit des tests en Python." }] }]))
 })

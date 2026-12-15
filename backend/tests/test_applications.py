@@ -90,7 +90,8 @@ def test_prepare_approve_and_track(directory):
         assert c.post(url + "/edit", json=body).status_code == 409
         assert change("awaiting_approval").is_success
         assert change("approved").status_code == 422
-        assert change("approved", confirmed=True).is_success
+        assert change("approved", confirmed=True).status_code == 422
+        assert change("approved", confirmed=True, acknowledge_quality=True).is_success
         assert change("approved", confirmed=True).status_code == 409
         approved = detail()
         next_draft = c.post(DOCS + "/draft", json={"job_id": role, "kind": "letter"}).json()
@@ -140,7 +141,8 @@ def test_prepare_approve_and_track(directory):
         assert change("preparing").is_success
         assert detail()["approval"] is None
         assert change("awaiting_approval").is_success
-        assert change("approved", confirmed=True).is_success
+        assert change("approved", confirmed=True).status_code == 422
+        assert change("approved", confirmed=True, acknowledge_quality=True).is_success
         assert change(
             "applied", confirmed=True, note="Submitted on the original site"
         ).is_success
@@ -175,9 +177,10 @@ def test_package_readiness_and_latest_suggestions(client):
     def detail():
         return client.get(path).raise_for_status().json()
 
-    def advance(status, confirmed=False):
+    def advance(status, confirmed=False, acknowledge_quality=False):
         return client.post(path + "/status", json={
             "revision": detail()["revision"], "status": status, "confirmed": confirmed,
+            "acknowledge_quality": acknowledge_quality,
         })
 
     advance("preparing").raise_for_status()
@@ -189,7 +192,8 @@ def test_package_readiness_and_latest_suggestions(client):
     client.post(path + "/generate-letter", json={"revision": detail()["revision"]}).raise_for_status()
     existing = detail()["letter_id"]
     advance("awaiting_approval").raise_for_status()
-    advance("approved", True).raise_for_status()
+    assert advance("approved", True).status_code == 422
+    advance("approved", True, acknowledge_quality=True).raise_for_status()
     approval = detail()["approval"]
     assert client.post(path + "/generate-letter", json={"revision": detail()["revision"]}).status_code == 409
     with ZipFile(BytesIO(client.get(path + "/package").content)) as archive:

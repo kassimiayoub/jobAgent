@@ -9,8 +9,10 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.discovery.rules import fold, word
 from app.documents.knowledge import retrieve, rules
 from app.documents.quality import distinct_lines, public_text, sentences
+from app.matching.competencies import domains, work_scope
 from app.matching.rules import evaluate, excerpts, skill_key, technologies
 from app.profile.languages import AMBIGUOUS, needs_language_review, programming_name
+from app.profile.localization import FIELDS as DESCRIPTIONS, needs_wording
 from app.profile.schema import Record
 
 LABELS = {
@@ -25,7 +27,6 @@ LABELS = {
 GROUP = {"framework": "technical", "skill": "technical", "programming": "technical"}
 CONTACT = {"name", "email", "phone", "location", "website"}
 SECTIONS = CONTACT | LABELS.keys() | GROUP.keys()
-DESCRIPTIONS = ("details", "responsibilities", "features")
 UNSUPPORTED_SCOPE = re.compile(
     r"\b(?:did not|never|no experience|not expected|not responsible|"
     r"n['’]ai pas|pas d['’]experience|aucune experience|ne serez pas)\b", re.I,
@@ -88,45 +89,66 @@ def recommended(records, job, analysis):
     return list(selection(records, job, analysis))
 
 
-def selection(records, job, analysis):
+def selection(records, job, analysis, *, language="en", kind="cv"):
     reasons = {}
     match = analysis or (evaluate(job, records) if job else {})
-    ranked = {"project": match.get("projects", []), "experience": match.get("experience", [])}
+    ranked = {entry["fact_id"]: index for index, entry in enumerate(match.get("candidate_examples", []))}
     matched = {skill_key(name) for name in match.get("matching", [])}
-    guide = retrieve(job, "en")
-    role_skills = {skill_key(name) for name in guide["skills"]}
-    duties = job_duties(job, guide, False)
+    guide = retrieve(job, language, kind)
+    duties = job_duties(job, guide, language == "fr")
     catalog = rules()["duties"]
-    skill_rows = sorted(unique_skills(records), key=lambda row: (skill_key(row.value) not in matched, skill_key(row.value) not in role_skills))
+    specialized = (domains(job.title) | domains(" ".join(duty.excerpt for duty in duties))) & {
+        "Systems programming", "Hardware verification", "Agentic systems", "AI application development",
+    } if job else set()
+    work_matches = technologies(job.description, [row.value for row in unique_skills(records)]) if job else {}
+    role_skills = {skill_key(name) for name in guide["skills"]}
     for row in records:
-        if row.section in CONTACT or row.section == "summary":
-            reasons[row.id] = "Essential contact or profile information"
-    for row in skill_rows[:38]:
-        reasons[row.id] = ("Matches a candidate requirement" if skill_key(row.value) in matched
-                           else "Verified technical skill")
-    for key, limit in (("education", 2), ("experience", 2 if job else 3),
-                       ("project", 2 if job else 3), ("language", 4), ("certification", 2)):
+        if row.section in CONTACT or row.section == "summary" and (not job or wording(row, language)):
+            reasons[row.id] = "Verified contact or profile information"
+    selected_work = []
+    for key, limit in (("education", 2), ("experience", 2 if job else 3), ("project", 2 if job else 3),
+                       ("language", 4), ("certification", 2)):
         rows = [row for row in records if row.section == key and not technical(row)]
         if key == "language":
             rows = [row for row in rows if not needs_language_review(row.value)]
-        names = ranked.get(key, [])
-        if key in ranked and job:
-            by_rank = {name: index for index, name in enumerate(names)}
+        if key in {"project", "experience"} and job:
             def relevance(row):
-                corpus = " ".join(row.fields.get(field, "") for field in (*DESCRIPTIONS, "technologies"))
-                overlap = technologies(corpus, tuple(role_skills)).keys() & role_skills
-                prose = fold(" ".join(row.fields.get(field, "") for field in (*DESCRIPTIONS, "wording_en", "wording_fr")))
-                direct = sum(duty.key != "development" and bool(re.search(catalog[duty.key][0], prose)) for duty in duties)
-                return (-direct, by_rank.get(row.value, len(by_rank)), -len(overlap))
+                personal = fold(row.fields.get("responsibilities", ""))
+                prose = fold(wording(row, language) or "")
+                scope = work_scope(row)
+                direct = sum(duty.key != "development" and bool(re.search(catalog[duty.key][0], personal))
+                             for duty in duties) if scope != "team_context" else 0
+                localized = sum(duty.key != "development" and bool(re.search(catalog[duty.key][0], prose))
+                                for duty in duties)
+                context = fold(" ".join(row.fields.get(field, "") for field in DESCRIPTIONS))
+                background = sum(duty.key != "development" and bool(re.search(catalog[duty.key][0], context))
+                                 for duty in duties)
+                specific = len(domains(personal) & specialized) if scope != "team_context" else 0
+                return (-specific, -direct, -localized, -background, ranked.get(row.id, len(ranked)), not bool(prose))
             rows.sort(key=relevance)
             if key == "project":
-                rows = [row for row in rows if relevance(row) < (0, len(by_rank), 0)]
+                rows = [row for row in rows if relevance(row)[:5] < (0, 0, 0, 0, len(ranked))]
         if key == "education" and job:
             related = ("comput", "informat", "logiciel", "software", "engineer", "ingenier")
             rows.sort(key=lambda row: not any(part in fold(row.value + " " + row.fields.get("details", "")) for part in related))
         for row in rows[:limit]:
-            reasons[row.id] = ("Ranked by verified contributions and job evidence" if names
+            if key in {"project", "experience"}:
+                selected_work.append(row)
+            reasons[row.id] = ("Ranked by verified contributions and job duties" if row.id in ranked or key == "project" and job
                                else "Verified background")
+    work_text = "\n".join(row.fields.get("responsibilities", "") for row in selected_work
+                          if work_scope(row) != "team_context")
+    demonstrated = technologies(work_text, [row.value for row in unique_skills(records)])
+    def skill_rank(row):
+        key = skill_key(row.value)
+        return (0 if key in matched else 1 if key in work_matches else
+                2 if key in demonstrated and key in role_skills else
+                3 if key in role_skills and not duties else 4)
+    skills = sorted(unique_skills(records), key=skill_rank)
+    if job:
+        skills = [row for row in skills if skill_rank(row) < 4]
+    for row in skills[:(10 if job else 30)]:
+        reasons[row.id] = ("Matches posted criteria" if skill_key(row.value) in matched else "Verified technical skill")
     return dict(list(reasons.items())[:80])
 
 
@@ -135,12 +157,7 @@ def wording(record, language):
 
 
 def localization_review(records, language):
-    return [
-        row.id for row in records
-        if row.section in {"summary", "education", "experience", "project"}
-        and not wording(row, language)
-        and (row.section == "summary" or any(row.fields.get(key) for key in DESCRIPTIONS))
-    ]
+    return [row.id for row in records if needs_wording(row, language)]
 
 
 def bullets(record, language):
@@ -203,29 +220,38 @@ def education_phrase(record, language):
     return ("Ma formation en " if french else "My training in ") + areas[field][french] + suffix
 
 
+
+def education_statement(phrase, french):
+    if not phrase:
+        return ""
+    return sentence(phrase.replace("Ma formation en ", "Je me forme en ", 1)
+                    if french else phrase.replace("My training in ", "My training is in ", 1))
+
 def role_summary(options, plan):
     french = options.language == "fr"
-    if plan.summary and (reviewed := wording(plan.summary, options.language)):
+    if plan.summary and (not options.job_id or not plan.evidence) and (reviewed := wording(plan.summary, options.language)):
         # Compact only exact sentence repetitions. Long distinct facts remain visible for review.
         return " ".join(distinct_lines(sentences(reviewed)))
     education = education_phrase(plan.education, options.language)
     if plan.evidence:
         example = plan.evidence[0]
         title = public_title(example.row.value, options.language)
-        duty = next((item for item in example.duties if item.key in {"api", "testing", "interfaces", "containers", "automation"}), None)
-        if education and duty and re.match(r"^(?:J['’]|Je |I |Nous |We )", example.prose):
+        duty = next((item for item in example.duties if item.key in {"api", "testing", "interfaces", "containers", "automation", "ai_applications", "systems"}), None)
+        if education and duty and example.scope != "team_context" and re.match(r"^(?:J['’]|Je |I |Nous |We )", example.prose):
             domains = {
                 "api": ("REST APIs", "les API"),
                 "testing": ("software testing", "les tests logiciels"),
                 "interfaces": ("user interfaces", "les interfaces utilisateur"),
                 "containers": ("containerized services", "les services conteneurisés"),
                 "automation": ("automation", "l’automatisation"),
+                "ai_applications": ("AI application integration", "l’intégration d’applications d’IA"),
+                "systems": ("systems software", "les logiciels système"),
             }
             en, fr = domains[duty.key]
             if duty.key == "api" and not re.search(r"\bREST\b", example.prose, re.I):
                 en = "APIs"
             context = "en projet" if example.row.section == "project" else "en entreprise"
-            return (f"{education} s’accompagne de travaux {context} portant sur {fr}."
+            return (f"{education} est complétée par des travaux {context} sur {fr}."
                     if french else f"I combine training {education.removeprefix('My training ')} with practical work on {en}.")
         if education and example.row.section == "project":
             return (f"{education} s’accompagne d’un travail sur le projet {title}." if french
@@ -236,6 +262,8 @@ def role_summary(options, plan):
                 return (f"{education} s’appuie aussi sur une expérience chez {employer}." if french
                         else f"{education} is complemented by work experience at {employer}.")
         return example.prose
+    if education and options.job_id:
+        return education_statement(education, french)
     if education and plan.skills:
         skills = join_list([skill.name for skill in plan.skills[:3]], french)
         return (f"{education} s’accompagne de compétences en {skills}." if french
@@ -301,9 +329,19 @@ def cv_data(options, records, job=None, *, plan=None):
                 if not title:
                     continue
                 lines = list(distinct_lines(cv_action(line, french) for line in bullets(row, options.language)))
+                context = [clean(row.fields[key]) for key in ("institution", "employer", "issuer", "dates", "date")
+                           if row.fields.get(key) and public_text(row.fields[key])]
+                if group == "project":
+                    scope = work_scope(row)
+                    if scope == "ai_assisted":
+                        context.append("Projet assisté par l’IA" if french else "AI-assisted project")
+                    elif scope == "learning":
+                        context.append("Projet de formation" if french else "Coursework project")
+                    elif scope == "team_context" and row.fields.get("features"):
+                        context.append("Contexte du projet d’équipe" if french else "Team project context")
                 items.append({
                     "title": title,
-                    "subtitle": " · ".join(clean(row.fields[key]) for key in ("institution", "employer", "issuer", "dates", "date") if row.fields.get(key) and public_text(row.fields[key])),
+                    "subtitle": " · ".join(context),
                     "bullets": lines,
                 })
         if items:
@@ -346,6 +384,7 @@ class Example:
     prose: str
     duties: tuple[Duty, ...]
     technologies: tuple[str, ...]
+    scope: str
 
 
 @dataclass(frozen=True)
@@ -367,7 +406,7 @@ class Plan:
                 sorted({example.row.id for example in self.evidence} | {skill.row.id for skill in self.skills[:2]}
                        | ({self.education.id} if self.education else set())),
             "duties": [{"topic": duty.key, "excerpt": duty.excerpt} for duty in self.duties],
-            "connections": [{"profile_id": example.row.id, "topics": [duty.key for duty in example.duties]}
+            "connections": [{"profile_id": example.row.id, "topics": [duty.key for duty in example.duties], "scope": example.scope}
                             for example in self.evidence],
         }
 
@@ -385,13 +424,12 @@ def evidence_prose(row, language):
         if not 12 <= len(line) <= 265:
             continue
         if french and re.match(r"^(?:J['’]|Je |Nous |Mon |Dans |Au |Lors |En |Sur |Chez |Ce projet )", line):
-            return line
-        if not french:
+            yield line
+        elif not french:
             if re.match(r"^(?:I |My |We |Our |During |On |In |At |This project )", line):
-                return line
-            if re.match(r"^(?:Developed|Built|Implemented|Wrote|Added|Maintained|Configured|Tested|Automated|Contributed|Designed|Documented|Deployed|Integrated|Improved|Created|Supported|Worked|Reviewed) ", line):
-                return "I " + line[0].lower() + line[1:]
-    return ""
+                yield line
+            elif re.match(r"^(?:Developed|Built|Implemented|Wrote|Added|Maintained|Configured|Tested|Automated|Contributed|Designed|Documented|Deployed|Integrated|Improved|Created|Supported|Worked|Reviewed) ", line):
+                yield "I " + line[0].lower() + line[1:]
 
 
 def job_duties(job, guide, french):
@@ -403,7 +441,7 @@ def job_duties(job, guide, french):
     for section, raw, normalized in excerpts(job.description):
         if re.match(r"votre profil|profil du candidat|about you", normalized):
             break
-        if section != "duties" or UNSUPPORTED_SCOPE.search(normalized):
+        if section not in {"duties", "purpose"} or UNSUPPORTED_SCOPE.search(normalized):
             continue
         for key in order:
             pattern, en, fr = catalog[key]
@@ -414,7 +452,8 @@ def job_duties(job, guide, french):
 
 def verified_skills(records, job, guide):
     values = {skill_key(row.value): Skill(clean(row.value), row) for row in unique_skills(records)}
-    # This field asserts technologies used on the project, not personal proficiency.
+    contextual = {}
+    # A stack field provides project context. It does not establish personal proficiency.
     for row in records:
         stack = row.fields.get("technologies", "")
         if row.section not in {"project", "experience"} or not public_text(stack):
@@ -422,8 +461,10 @@ def verified_skills(records, job, guide):
         for name in re.split(r"[,;\n•·]+|\s+/\s+", stack):
             name = clean(name.strip(" -"))
             if re.fullmatch(r"[\w][\w .+#/()-]{0,34}", name):
-                values.setdefault(skill_key(name), Skill(name, row))
-    matches = technologies(job.description, [skill.name for skill in values.values()]) if job else {}
+                contextual.setdefault(skill_key(name), Skill(name, row))
+    candidates = values | {key: skill for key, skill in contextual.items() if key not in values}
+    matches = technologies(job.description, [skill.name for skill in candidates.values()]) if job else {}
+    values = {key: skill for key, skill in candidates.items() if key in values or not job or key in matches}
     priority = {skill_key(name): index for index, name in enumerate(guide["skills"])}
     weight = {"Required": 0, "Preferred": 1, "Optional": 2}
     return tuple(skill for _, skill in sorted(values.items(), key=lambda entry: (
@@ -447,8 +488,13 @@ def build_plan(options, records, job, *, style="standard"):
         "full-stack internship": ("Full-Stack Development Internship", "Stage en développement full-stack"),
         "devops internship": ("DevOps Internship", "Stage DevOps"),
         "systems programming internship": ("Systems Programming Internship", "Stage en programmation système"),
+        "stage ai engineer": ("AI Engineer Internship", "Stage en ingénierie IA"),
+        "ai engineer internship": ("AI Engineer Internship", "Stage en ingénierie IA"),
         "stage developpeur web": ("Web Development Internship", "Stage en développement web"),
     }
+    target = re.sub(r"\s*\(\s*(?:possibilite d.embauche|possibilité d.embauche|potential for hire)[^)]*\)", "", target, flags=re.I).strip()
+    if re.fullmatch(r"stage (?:pfe\s*[–—-]?\s*)?ai engineer", fold(target)):
+        target = "Stage PFE en ingénierie IA" if french else "AI Engineer Internship"
     target = generic_titles.get(fold(target), (target, target))[french]
     employer = clean(job.company or "") if job and public_text(job.company or "") else ""
     duties = job_duties(job, guide, french)
@@ -457,23 +503,33 @@ def build_plan(options, records, job, *, style="standard"):
     for row in records:
         if row.section not in {"project", "experience"} or not public_title(row.value, options.language):
             continue
-        if not (prose := evidence_prose(row, options.language)):
-            continue
-        normalized = fold(prose)
-        if UNSUPPORTED_SCOPE.search(normalized):
-            continue
-        connections = tuple(duty for duty in duties if re.search(rules()["duties"][duty.key][0], normalized))
-        mentioned = technologies(prose, [skill.name for skill in skills])
-        shared = tuple(skill.name for skill in skills if skill_key(skill.name) in mentioned
-                       and skill_key(skill.name) in job_technologies)
-        examples.append(Example(row, prose, connections, shared))
+        scope = work_scope(row)
+        if row.section == "experience" and scope == "team_context" and row.fields.get("details"):
+            scope = "professional"
+        for prose in evidence_prose(row, options.language):
+            normalized = fold(prose)
+            if UNSUPPORTED_SCOPE.search(normalized):
+                continue
+            personal_claim = re.match(r"^(?:i |my |j['’]|je |mon |ma |mes )", normalized)
+            if scope == "team_context" and personal_claim:
+                continue
+            connections = tuple(duty for duty in duties if re.search(rules()["duties"][duty.key][0], normalized))
+            mentioned = technologies(prose, [skill.name for skill in skills])
+            shared = tuple(skill.name for skill in skills if skill_key(skill.name) in mentioned
+                           and skill_key(skill.name) in job_technologies)
+            if not job or connections or shared:
+                examples.append(Example(row, prose, connections, shared, scope))
     examples.sort(key=lambda example: (
-        not bool(example.duties), not bool(example.technologies),
         not any(duty.key != "development" for duty in example.duties),
+        not any(duty.key in {"ai_applications", "document_processing"} for duty in example.duties),
+        example.scope == "team_context", not bool(example.duties), not bool(example.technologies),
         -len(example.duties), -len(example.technologies),
     ))
-    limit = 1 if style == "concise" else rules()["documents"][options.kind].get("examples", 1)
-    evidence = tuple(examples[:limit])
+    limit = 1 if style == "concise" else rules()["documents"][options.kind].get("examples", 2)
+    best_by_record = {}
+    for example in examples:
+        best_by_record.setdefault(example.row.id, example)
+    evidence = tuple(best_by_record.values())[:limit]
     return Plan(positioning, target, employer, duties, evidence, skills,
                 next((row for row in records if row.section == "education"), None),
                 next((row for row in records if row.section == "summary"), None),
@@ -484,80 +540,127 @@ def sentence(text):
     return text if text.endswith((".", "!", "?")) else text + "."
 
 
+def contextual_example(example, french):
+    prose = sentence(example.prose)
+    row = example.row
+    name = public_title(row.value, "fr" if french else "en") if row.section == "project" else row.fields.get("employer", "")
+    if name and public_text(name) and re.match(r"^(?:J['’]|Je |Nous |I |We )", prose):
+        if row.section == "project":
+            prefix = f"Sur le projet {name}, " if french else f"On the {name} project, "
+        else:
+            prefix = f"Chez {name}, " if french else f"At {name}, "
+        prose = prefix + (prose if prose.startswith("I ") else prose[0].lower() + prose[1:])
+    elif row.section == "project" and name and fold(name) not in fold(prose):
+        prose = f"{name} — {prose}"
+    return prose
+
+
+LEARNING = {
+    "ai_applications": (
+        "I would like to learn how to evaluate an AI-assisted workflow against real operational needs.",
+        "J’aimerais apprendre à évaluer un processus assisté par l’IA à partir de besoins opérationnels concrets.",
+    ),
+    "automation": (
+        "I would like to learn how your team selects workflows to automate and checks their results.",
+        "J’aimerais apprendre à choisir les tâches qui se prêtent à l’automatisation et à vérifier les résultats obtenus.",
+    ),
+    "testing": (
+        "I would like to learn how your team turns requirements into test cases and investigates failures.",
+        "J’aimerais apprendre à traduire les exigences en cas de test et à analyser les défaillances observées.",
+    ),
+    "api": (
+        "I would like to deepen my understanding of how your team designs, tests and maintains its API contracts.",
+        "J’aimerais approfondir ma pratique de la conception et du test des contrats d’API au sein de votre équipe.",
+    ),
+    "deployment": (
+        "I would like to learn how your team verifies and documents changes before deploying them.",
+        "J’aimerais apprendre comment votre équipe vérifie et documente les changements avant leur mise en service.",
+    ),
+}
+
+
 def draft(options, records, job, *, style="standard", plan=None):
     plan = plan or build_plan(options, records, job, style=style)
     french = options.language == "fr"
     target = plan.target or ("Stage" if french else "Internship")
     employer = ((" chez " if french else " at ") + plan.employer) if plan.employer else ""
     subject = ("Objet : Candidature — " if french else "Subject: Application — ") + target
+    if options.kind == "email":
+        subject += employer
     greeting = "Madame, Monsieur," if french else "Dear hiring team,"
+    french_target = target[0].lower() + target[1:] if target.startswith("Stage ") else f"stage « {target} »"
     if plan.target:
-        french_target = target[0].lower() + target[1:] if target.startswith("Stage ") else f"« {target} »"
-        intro = (f"Je vous adresse ma candidature pour le {french_target}{employer}." if french
-                 else f"I am applying for the {target}{employer}.")
+        intro = f"Je vous propose ma candidature pour le {french_target}{employer}." if french else f"I am applying for the {target}{employer}."
     else:
-        intro = "Je vous adresse ma candidature pour un stage." if french else "I am writing to apply for an internship."
-    letter = options.kind == "letter"
-    main = plan.evidence[0] if plan.evidence else None
-    duties = tuple(dict.fromkeys([*(main.duties if main else ()), *plan.duties]))
-    focus_duty = duties[0] if duties else None
-    focus = focus_duty.phrase if focus_duty else ""
-    if focus and (letter or not (main and main.duties)):
-        intro += (f" Votre offre prévoit des missions portant sur {focus}." if french
-                  else f" The internship includes {focus}.")
+        intro = "Je vous propose ma candidature pour un stage." if french else "I am writing to apply for an internship."
     education = education_phrase(plan.education, options.language)
-    paragraphs = []
-    used_prose = set()
-    connected = set()
-    for example in plan.evidence:
-        prose = sentence(example.prose)
-        if fold(prose) in used_prose:
-            continue
-        used_prose.add(fold(prose))
-        # Provide a concrete context without assigning team outcomes to the candidate.
-        if example.row.section == "project":
-            title = public_title(example.row.value, options.language)
-            context = (f"Dans le cadre du projet {title}, " if french else f"On the {title} project, ")
-        else:
-            organization = clean(example.row.fields.get("employer", ""))
-            organization = organization if public_text(organization) else ""
-            context = ((f"Chez {organization}, " if french else f"At {organization}, ") if organization else "")
-        if context and re.match(r"^(?:J['’]|Je |Nous |I |We )", prose):
-            prose = context + (prose if prose.startswith("I ") else prose[0].lower() + prose[1:])
-        # Link an observed overlap to this evidence without implying an unverified skill.
-        if duty := next((duty for duty in example.duties if duty.key not in connected), None):
-            connected.add(duty.key)
-            if not letter or duty != focus_duty:
-                prose += (f" Ce travail rejoint les missions de votre offre qui concernent {duty.phrase}." if french
-                          else f" This work is relevant to the role’s focus on {duty.phrase}.")
-            elif len(connected) == 1 and len(example.duties) > 1:
-                additional = next(topic for topic in example.duties if topic != duty)
-                prose += (f" Cette expérience est également liée à un autre volet du stage : {additional.phrase}." if french
-                          else f" That experience also relates to another part of the role: {additional.phrase}.")
-                connected.add(additional.key)
-        paragraphs.append(prose)
-    if not paragraphs:
-        skills = join_list([skill.name for skill in plan.skills if skill.row.section not in {"project", "experience"}][:2], french)
-        if education and skills:
-            paragraphs.append(f"{education} s’accompagne de compétences en {skills}." if french else f"{education} is complemented by technical skills in {skills}.")
-        elif education:
-            paragraphs.append(f"{education} constitue la base de ma candidature." if french else f"{education} provides a foundation for this application.")
-        elif skills:
-            paragraphs.append(f"Mes compétences techniques couvrent {skills}." if french else f"My technical skills include {skills}.")
+    study_intro = education_statement(education, french)
+    name = labels(records, "name")
+    signature = ("Cordialement," if french else "Kind regards,") + "\n" + name
+    examples = [contextual_example(example, french) for example in plan.evidence]
+    listed_skills = join_list([skill.name for skill in plan.skills if technical(skill.row)][:2], french)
+    letter = options.kind == "letter"
     if not letter:
-        if plan.attachments == {"cv", "letter"}:
-            paragraphs.append("Vous trouverez mon CV et ma lettre de motivation en pièces jointes." if french else "My CV and cover letter are attached.")
-        elif "cv" in plan.attachments:
-            paragraphs.append("Vous trouverez mon CV en pièce jointe." if french else "My CV is attached.")
-        elif "letter" in plan.attachments:
-            paragraphs.append("Vous trouverez ma lettre de motivation en pièce jointe." if french else "My cover letter is attached.")
-    close = ("Je vous remercie pour l’attention portée à ma candidature et reste à votre disposition pour un entretien."
-             if french and letter else "Je reste à votre disposition pour un entretien." if french else
-             "Thank you for considering my application. I would welcome the opportunity to discuss the role."
-             if letter else "I would be glad to discuss my application with you.")
-    signature = ("Cordialement," if french else "Kind regards,") + "\n" + labels(records, "name")
-    return "\n\n".join([subject, greeting, intro, *paragraphs, close, signature]).rstrip()
+        introduction = study_intro or (
+            f"Je m’appelle {name}." if french else f"My name is {name}."
+        ) if name else ""
+        opening = " ".join(filter(None, (intro, introduction)))
+        example = examples[0] if examples else (f"Mes compétences techniques comprennent {listed_skills}." if french
+                                                 else f"My technical skills include {listed_skills}.") if listed_skills else ""
+        attachment = {
+            frozenset({"cv", "letter"}): ("My CV and cover letter are attached.", "Vous trouverez mon CV et ma lettre de motivation en pièces jointes."),
+            frozenset({"cv"}): ("My CV is attached.", "Vous trouverez mon CV en pièce jointe."),
+            frozenset({"letter"}): ("My cover letter is attached.", "Vous trouverez ma lettre de motivation en pièce jointe."),
+        }.get(plan.attachments)
+        closing = "Je reste à votre disposition pour un entretien." if french else "I would be glad to discuss my application with you."
+        final_paragraph = " ".join(filter(None, (attachment[french] if attachment else "", closing)))
+        return "\n\n".join(filter(None, (subject, greeting, opening, example, final_paragraph, signature))).rstrip()
 
+    focus = next((duty for duty in plan.duties if duty.key != "development"), next(iter(plan.duties), None))
+    if focus:
+        place = f" proposé par {plan.employer}" if plan.employer else ""
+        intro = (f"Le {french_target}{place} m’intéresse pour ses missions liées à {focus.phrase}." if french
+                 else f"I am applying for the {target}{employer} because it would let me work on {focus.phrase}.")
+        intro = intro.replace("à le ", "au ").replace("à les ", "aux ")
+    body = []
+    used_topics = set()
+    for example, prose in zip(plan.evidence, examples):
+        unused = [item for item in example.duties if item.key not in used_topics]
+        duty = next((item for item in unused if item.key != "development"), next(iter(unused), None))
+        if duty:
+            used_topics.add(duty.key)
+            if example.scope == "team_context":
+                link = (f"Ce projet m’a donné un point de comparaison pour aborder {duty.phrase}." if french
+                        else f"That project provides context for how I would approach {duty.phrase}.")
+            else:
+                link = {
+                    "automation": ("That experience would help me turn workflow requirements into steps the team can test.",
+                                   "Je pourrais mettre cette expérience à profit pour décomposer les processus à automatiser en étapes vérifiables."),
+                    "testing": ("I would apply the same care to testing changes and checking how the workflow behaves.",
+                                "Je pourrais appliquer cette démarche pour tester les changements et vérifier le comportement du processus."),
+                }.get(duty.key, (f"I would bring that experience to the team’s work on {duty.phrase}.",
+                                 f"Je pourrais m’appuyer sur cette pratique pour contribuer à {duty.phrase}."))[french]
+            prose += " " + link.replace("à le ", "au ").replace("à les ", "aux ")
+        body.append(prose)
+    if education:
+        if body:
+            body[0] = study_intro + " " + body[0]
+        else:
+            body.append(f"{education} constitue la base de ma candidature." if french
+                        else f"{education} provides a foundation for this application.")
+    if not body and not job and listed_skills:
+        body.append(f"Mes compétences techniques comprennent {listed_skills}." if french
+                    else f"My technical skills include {listed_skills}.")
+    if focus:
+        learning = LEARNING.get(focus.key, (
+            f"I would like to develop my practice of {focus.phrase} on a project with your team.",
+            f"J’aimerais approfondir ma pratique dans ce domaine en travaillant sur un projet avec votre équipe.",
+        ))
+        body.append(learning[french])
+    close = ("Je vous remercie pour l’attention portée à ma candidature et reste à votre disposition pour un entretien."
+             if french else "Thank you for considering my application. I would welcome the opportunity to discuss the role.")
+    signature = ("Veuillez agréer, Madame, Monsieur, mes salutations distinguées." if french else "Kind regards,") + "\n" + name
+    return "\n\n".join([subject, greeting, intro, *body, close, signature]).rstrip()
 
 def email_parts(value, fallback):
     first, _, body = value.partition("\n")

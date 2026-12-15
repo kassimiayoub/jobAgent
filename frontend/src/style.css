@@ -364,3 +364,18 @@ main .toast button { min-height: 29px; padding: 2px 8px; }
 @media (max-width: 650px) {
   .profile-review-filters { grid-template-columns: minmax(0, 1fr); gap: 0; }
 }
+
+.cv-selection {display:grid;gap:10px;margin:12px 0;min-width:0}
+.cv-selection details,.wording-group {border:1px solid var(--line);border-radius:8px;padding:10px 12px;min-width:0}
+.cv-selection details details {margin:8px 0 0}
+.cv-selection-row {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:start;padding:8px 0;border-bottom:1px solid var(--line)}
+.cv-selection-row label {display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px;align-items:start;overflow-wrap:anywhere}
+.cv-selection-row small {display:block;margin-top:3px}
+.cv-order {display:flex;gap:4px}
+.cv-order button {min-width:36px}
+.wording-group {margin:10px 0}
+.wording-item {padding:10px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.wording-item dd,.wording-item p {white-space:pre-wrap;margin-inline-start:0}
+.wording-item textarea {width:100%}
+
+.email-version-body {white-space:pre-wrap;overflow-wrap:anywhere}

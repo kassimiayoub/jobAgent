@@ -51,6 +51,7 @@ export type ApplicationDetail = ApplicationRow &
     analysis_state: "current" | "missing" | "outdated"
     requirements_to_review: string[]
     warnings: string[]
+    quality_blockers?: string[]
     transitions: Stage[]
     verified_answers: Answer[]
     documents: { id: number; kind: string; version: number; language: string; pdf_available: boolean; freshness: string; suggested: boolean }[]

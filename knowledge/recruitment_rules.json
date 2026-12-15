@@ -1,5 +1,5 @@
 {
-  "version": "recruitment-v2",
+  "version": "recruitment-v3",
   "basis": "JOBAGENT_RECRUITMENT_SPEC.md, sections 5–8",
   "common": [
     "Use verified evidence and distinguish individual contributions from team outcomes.",
@@ -177,7 +177,9 @@
         "fr": "IA et automatisation"
       },
       "duties": [
+        "ai_applications",
         "automation",
+        "document_processing",
         "testing",
         "data"
       ]
@@ -226,6 +228,16 @@
       "\\b(?:deploy\\w*|deploi\\w*|mise en production|mise en service|livraisons?)\\b",
       "deploying applications",
       "le déploiement d’applications"
+    ],
+    "ai_applications": [
+      "\\b(?:llm|agents? ia|agents? (?:intelligents?|conversationnels?)|ai agents?|generative ai|ia generative|application[s]? ia|ai applications?|assistant[s]? ia|gemini)\\b",
+      "integrating AI into software workflows",
+      "l’intégration de l’IA dans les processus logiciels"
+    ],
+    "document_processing": [
+      "\\b(?:(?:traitement|processing|suivi|dep[oô]t|upload) .{0,30}documents?|documents? .{0,20}(?:processing|upload|workflows?))\\b",
+      "document processing workflows",
+      "le traitement des documents"
     ],
     "automation": [
       "\\b(?:automat\\w*|ci/cd|pipelines?)\\b",

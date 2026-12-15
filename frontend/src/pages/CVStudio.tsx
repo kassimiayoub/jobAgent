@@ -8,7 +8,7 @@ import { downloadProfileFile, profileRequest, ProfileError, type ProfileItem } f
 type Options = { job_id: number | null; language: string; template: string; kind: string; attachments?: ("cv" | "letter")[] }
 type Draft = {
   revision: string; entries: ProfileItem[]; selected: number[]; draft: string | null
-  reasons?: Record<number, string>; localization_review?: number[]; language_review?: number[]
+  reasons?: Record<number, string>; localization_review?: number[]; language_review?: number[]; draft_warnings?: string[]
 }
 type Document = {
   id: number
@@ -200,9 +200,12 @@ export function CVStudio() {
     prepared.reset()
     save.reset()
   }
-  function move(index: number, offset: number) {
+  function move(id: number, neighbor: number) {
     const next = [...selected]
-    ;[next[index], next[index + offset]] = [next[index + offset], next[index]]
+    const index = selected.indexOf(id)
+    const target = selected.indexOf(neighbor)
+    next[index] = neighbor
+    next[target] = id
     select(next)
   }
   if (history.error instanceof ProfileError && history.error.status === 401)
@@ -289,61 +292,60 @@ export function CVStudio() {
                 <h3>Edit CV content</h3>
                 <p>
                   Choose verified entries and order them within each section. Edit fact wording in{" "}
-                  <Link to="/profile">My profile</Link>.
+                  <Link to="/profile#localization">Localized wording review</Link>.
                 </p>
                 {!!prepared.data.language_review?.length && (
                   <p role="status">Review ambiguous spoken-language entries in <Link to="/profile">My profile</Link>. They are excluded from the spoken-language section.</p>
                 )}
-                <fieldset disabled={save.isPending}>
-                  {[
-                    ...selected,
-                    ...prepared.data.entries.map((r) => r.id).filter((id) => !selected.includes(id)),
-                  ].map((id) => {
-                    const row = prepared.data.entries.find((r) => r.id === id)!
-                    const index = selected.indexOf(id)
-                    return (
-                      <div key={id} className="profile-actions">
-                        <label>
-                          <input
-                            type="checkbox"
-                            checked={index >= 0}
-                            onChange={(e) =>
-                              select(
-                                e.target.checked ? [...selected, id] : selected.filter((x) => x !== id),
-                              )
-                            }
-                          />
-                          {row.section} · {row.value}
-                          {index >= 0 && prepared.data?.reasons?.[id] && <small>{prepared.data.reasons[id]}</small>}
-                          {index >= 0 && prepared.data?.localization_review?.includes(id) && (
-                            <small>Review language · Original wording will be used until a reviewed translation is saved in My profile.</small>
-                          )}
+                <fieldset className="cv-selection" disabled={save.isPending}>
+                  {([
+                    ["Contact and profile", ["name", "email", "phone", "location", "website", "summary"]],
+                    ["Professional experience", ["experience"]],
+                    ["Projects", ["project"]],
+                    ["Technical skills", ["skill", "framework", "programming"]],
+                    ["Education and certifications", ["education", "certification"]],
+                    ["Languages", ["language"]],
+                  ] as [string, string[]][]).map(([label, sections]) => {
+                    const rows = prepared.data.entries.filter(row => sections.includes(row.section))
+                    const indexed = new Map(rows.map(row => [row.id, row]))
+                    const included = selected.filter(id => indexed.has(id))
+                    const excluded = rows.filter(row => !selected.includes(row.id))
+                    if (!rows.length) return null
+                    const entry = (row: ProfileItem, index = -1) => {
+                      const siblings = included.filter(id => indexed.get(id)?.section === row.section)
+                      const position = siblings.indexOf(row.id)
+                      const reason = prepared.data?.reasons?.[row.id]
+                      return <div key={row.id} className="cv-selection-row">
+                        <label><input type="checkbox" checked={index >= 0}
+                          onChange={event => select(event.target.checked ? [...selected, row.id] : selected.filter(id => id !== row.id))} />
+                          <span>{row.value}{reason && <small>{reason}</small>}
+                            {index >= 0 && prepared.data?.localization_review?.includes(row.id) &&
+                              <small>Reviewed wording required for the description.</small>}</span>
                         </label>
-                        {index >= 0 && (
-                          <>
-                            <button
-                              disabled={index === 0}
-                              onClick={() => move(index, -1)}
-                              aria-label={"Move up " + row.value}
-                            >
-                              ↑
-                            </button>
-                            <button
-                              disabled={index === selected.length - 1}
-                              onClick={() => move(index, 1)}
-                              aria-label={"Move down " + row.value}
-                            >
-                              ↓
-                            </button>
-                          </>
-                        )}
+                        {index >= 0 && <div className="cv-order">
+                          <button disabled={position === 0} onClick={() => move(row.id, siblings[position - 1])} aria-label={"Move up " + row.value}>↑</button>
+                          <button disabled={position === siblings.length - 1} onClick={() => move(row.id, siblings[position + 1])} aria-label={"Move down " + row.value}>↓</button>
+                        </div>}
                       </div>
-                    )
+                    }
+                    return <details key={String(label)} open={included.length > 0}>
+                      <summary>{label} · {included.length} selected</summary>
+                      {included.map((id, index) => entry(indexed.get(id)!, index))}
+                      {!!excluded.length && <details><summary>Add from {excluded.length} other verified entries</summary>
+                        {excluded.map(row => entry(row))}
+                      </details>}
+                    </details>
                   })}
                 </fieldset>
               </>
             ) : (
-              <label>
+              <>
+                {!!prepared.data.draft_warnings?.length && <div role="status">
+                  <strong>Incomplete draft</strong>
+                  <ul>{prepared.data.draft_warnings.map(warning => <li key={warning}>{warning}</li>)}</ul>
+                  <Link to="/profile#localization">Review localized contributions</Link>
+                </div>}
+                <label>
                 Edit draft
                 <textarea
                   rows={14}
@@ -351,7 +353,8 @@ export function CVStudio() {
                   maxLength={10000}
                   onChange={(e) => edit(e.target.value)}
                 />
-              </label>
+                </label>
+              </>
             )}
             <button
               className="primary"

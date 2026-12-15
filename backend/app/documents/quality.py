@@ -122,7 +122,7 @@ def document_quality(options, records, job, plan, *, payload=None, text="", edit
             blocking.append("This draft contains owner edits. Review its claims and language against the selected evidence.")
         if job and (not plan.target or not plan.employer):
             blocking.append("Check the job title and employer for the application.")
-        if job and (not plan.duties or not any(example.duties or example.technologies for example in plan.evidence)):
+        if job and (not plan.duties or not any(example.duties and example.scope != "team_context" for example in plan.evidence)):
             suggestions.append("Personalization is weak. Add a reviewed contribution linked to a specific duty from the posting.")
             if options.kind == "letter":
                 blocking.append("The letter needs a verified example connected to the responsibilities in the posting.")
@@ -144,3 +144,18 @@ def quality_review(record):
     if isinstance(stored, dict):
         return stored
     return {"blocking": stored or [], "suggestions": [], "references": {}}
+
+
+def attachment_claims(text):
+    """Recognize affirmative attachment statements in generated or edited prose."""
+    from app.discovery.rules import fold
+
+    claims = set()
+    for line in sentences(fold(text)):
+        if not re.search(r"\b(?:attached|attach(?:ing)? my|en pieces? jointes?|ci-joint\w*)\b", line):
+            continue
+        if re.search(r"\b(?:cv|resume)\b", line):
+            claims.add("cv")
+        if re.search(r"\b(?:cover letter|lettre de motivation)\b", line):
+            claims.add("letter")
+    return claims

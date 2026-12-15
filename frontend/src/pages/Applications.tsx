@@ -501,7 +501,9 @@ export function ApplicationDetails({ id }: { id: string }) {
             ? "Archive this application?"
             : ""
     if (prompt && !window.confirm(prompt)) return
-    action("/status", { status, note, confirmed: !!prompt })
+    const quality = status === "approved" ? row.quality_blockers ?? [] : []
+    if (quality.length && !window.confirm("Acknowledge these document quality warnings for this package?\n\n" + quality.join("\n"))) return
+    action("/status", { status, note, confirmed: !!prompt, ...(quality.length ? { acknowledge_quality: true } : {}) })
   }
   return (
     <div className="profile discovery">

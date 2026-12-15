@@ -44,9 +44,10 @@ def worker():
     payload = json.loads(Path("input.json").read_text())
     if "letter" in payload:
         lines = payload["letter"].splitlines()
+        language = "fr" if payload.get("language") == "fr" else "en"
         source = [
             '#set page(paper: "a4", margin: (x: 24mm, y: 24mm))',
-            '#set text(font: "Libertinus Serif", size: 11pt)',
+            f'#set text(font: "Libertinus Serif", size: 11pt, lang: "{language}")',
             '#set par(leading: 0.64em, spacing: 12pt)',
         ]
 

@@ -46,7 +46,7 @@ def inputs(db, options):
     context = [job.title, job.company, job.location, job.description] if job else None
     checksum = hashlib.sha256(
         json.dumps(
-            ["document-v5", MATCH_VERSION, retrieve(job, options.language)["version"], preference(db).style, context, [r.model_dump() for r in records]], sort_keys=True
+            ["document-v6", MATCH_VERSION, retrieve(job, options.language)["version"], preference(db).style, context, [r.model_dump() for r in records]], sort_keys=True
         ).encode()
     ).hexdigest()
     return job, records, checksum
@@ -113,18 +113,35 @@ def save_writing_preference(body: PreferenceEdit, request: Request):
         return PreferenceEdit(revision=body.revision + 1, style=body.style)
 
 
+def wording_warnings(options, chosen, plan):
+    if options.kind != "cv" and plan.evidence:
+        return []
+    missing = set(localization_review(chosen, options.language))
+    candidates = [r.value.split("|", 1)[0].strip() for r in chosen if r.id in missing]
+    if not candidates:
+        return []
+    language = "French" if options.language == "fr" else "English"
+    return [f"Add reviewed {language} wording for " + ", ".join(candidates)
+            + ". For projects and experience, describe the candidate’s own contribution and any team or AI-assisted scope."]
+
+
 @router.post("/draft")
 def prepare(options: Options, request: Request):
     with Session(request.app.state.engine) as db:
         job, records, revision = inputs(db, options)
         analysis = evaluate(job, records) if job else None
         records = [r for r in records if r.section in SECTIONS]
-        reasons = selection(records, job, analysis)
+        reasons = selection(records, job, analysis, language=options.language, kind=options.kind)
         selected = list(reasons)
         indexed = {r.id: r for r in records}
         chosen = [indexed[i] for i in selected]
         style = preference(db).style
         plan = build_plan(options, chosen, job, style=style)
+        value = draft(options, chosen, job, style=style, plan=plan) if options.kind != "cv" else None
+        blockers, _ = document_quality(options, chosen, job, plan, text=value or "",
+                                         limits=rules()["documents"][options.kind]) if value else ([], [])
+        if options.kind != "cv":
+            blockers.extend(wording_warnings(options, chosen, plan))
         return dict(
             revision=revision,
             entries=records,
@@ -134,9 +151,8 @@ def prepare(options: Options, request: Request):
             evidence_references=plan.references(options.kind),
             localization_review=localization_review(records, options.language),
             language_review=[r.id for r in records if r.section == "language" and needs_language_review(r.value)],
-            draft=draft(options, chosen, job, plan=plan)
-            if options.kind != "cv"
-            else None,
+            draft=value,
+            draft_warnings=blockers,
         )
 
 
@@ -180,8 +196,7 @@ async def generate(options: Generation, request: Request):
                 options, chosen, job, plan, payload=payload, text=value, edited=edited,
                 limits=rules()["documents"][options.kind],
             )
-            if options.kind == "cv" and localization_review(chosen, options.language):
-                issues.append("Some verified descriptions need reviewed wording in this language.")
+            issues.extend(wording_warnings(options, chosen, plan))
             references = {} if edited else plan.references(options.kind)
         directory = root(request)
         pdf = None

@@ -55,12 +55,30 @@ PROFILE = (
         "wording_en": "Configured Nginx and documented deployment steps for a student web service.",
         "wording_fr": "J’ai configuré Nginx et documenté les étapes de déploiement d’un service web étudiant.",
     }),
+    ("project", "Workflow Lab", {
+        "kind": "AI-assisted",
+        "responsibilities": "Defined requirements for workflow automation and wrote integration tests in Python.",
+        "technologies": "Python, FastAPI, Redis",
+        "wording_en": "I defined requirements for workflow automation and wrote integration tests in Python on an AI-assisted project.",
+        "wording_fr": "J’ai défini les besoins d’automatisation et écrit des tests d’intégration en Python dans un projet assisté par l’IA.",
+    }),
+    ("project", "Document Portal", {
+        "responsibilities": "Wrote integration tests in Python for the document upload flow.",
+        "features": "The team used Gemini to summarize documents.",
+        "technologies": "Gemini, React",
+        "wording_en": "I wrote integration tests in Python for the document upload flow on our team project.",
+        "wording_fr": "J’ai écrit des tests d’intégration en Python pour le dépôt de documents dans notre projet d’équipe.",
+    }),
     ("programming", "Python", {}), ("programming", "TypeScript", {}),
     ("programming", "C++", {}), ("skill", "Git", {}), ("skill", "Linux", {}),
     ("language", "French", {"level": "Fluent"}),
     ("language", "English", {"level": "Professional"}),
 )
 ROLES = {
+    "applied-ai": {
+        "fr": ("Stage PFE – AI Engineer", "Vos missions : Intégrer des agents IA dans des applications internes. Automatiser les processus de traitement de documents. Tester les workflows."),
+        "en": ("AI Engineer Internship", "Responsibilities: Integrate AI agents into internal applications. Automate document processing workflows. Test the workflows."),
+    },
     "backend": {
         "en": ("Backend Internship", "Responsibilities: Develop REST endpoints for booking operations. Write integration tests and validate incoming requests. Requirements: Python, FastAPI and PostgreSQL."),
         "fr": ("Stage en développement backend", "Vos missions : Développer des points d’accès REST pour les réservations. Écrire des tests d’intégration et valider les requêtes. Compétences requises : Python, FastAPI et PostgreSQL."),
@@ -121,7 +139,7 @@ def synthetic(client, target):
         for language, (title, description) in locales.items():
             posting = client.post("/api/profile/discovery/jobs/manual", json={
                 "url": f"https://example.org/{role}/{language}", "title": title,
-                "company": "Cobalt Booking" if role == "backend" else "Northline Services",
+                "company": {"backend": "Cobalt Booking", "devops": "Northline Services", "applied-ai": "Example Manufacturer"}[role],
                 "location": "Rabat, Morocco", "description": description,
             }).raise_for_status().json()
             package(client, posting["id"], language, target / f"{role}-{language}")

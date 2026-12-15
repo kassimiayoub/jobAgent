@@ -101,6 +101,7 @@ class Change(Revision):
     status: Status
     note: str = Field(default="", max_length=2000)
     confirmed: bool = False
+    acknowledge_quality: bool = False
 
 
 def now():

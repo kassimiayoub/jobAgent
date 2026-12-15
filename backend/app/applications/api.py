@@ -35,7 +35,7 @@ from app.discovery.service import event
 from app.documents import api as document_api
 from app.documents.knowledge import preference
 from app.documents.content import Generation, Options, draft, recommended
-from app.documents.quality import quality_review
+from app.documents.quality import attachment_claims, quality_review
 from app.profile.store import verified_entries
 from app.documents.models import Document
 from app.matching.api import inputs as match_inputs, matching_records, match_signature
@@ -184,6 +184,8 @@ def start(body: Start, request: Request):
         existing = db.scalar(select(Application).where(Application.job_id == job.id))
         if existing:
             return {"id": existing.id}
+        if job.unavailable:
+            raise HTTPException(409, "Verify availability before starting a new application.")
         app = Application(
             job_id=job.id,
             url=job.url,
@@ -256,6 +258,15 @@ def search(
 
 
 
+def quality_blockers(db, app):
+    issues = {issue for doc in attached(db, app) for issue in quality_review(doc)["blocking"]}
+    actual = {kind for kind, key in (("cv", app.cv_id), ("letter", app.letter_id))
+              if key and (kind == "cv" or db.get_one(Document, key).pdf_sha256)}
+    if attachment_claims(app.contents["message"]) - actual:
+        issues.add("The application email mentions an attachment without a selected PDF version.")
+    return sorted(issues)
+
+
 @router.get("/{key}")
 def detail(key: int, request: Request):
     with Session(request.app.state.engine) as db:
@@ -269,6 +280,8 @@ def detail(key: int, request: Request):
             )
         )
         job, match_records, match_key = match_inputs(db, app.job_id)
+        if db.get_one(Job, app.job_id).unavailable:
+            raise HTTPException(409, "Verify availability before preparing this application.")
         options = Options(job_id=app.job_id, language=app.contents["language"])
         _, _, revision = document_api.inputs(db, options)
         recommended_docs = suggestions(db, app.job_id, options.language, revision)
@@ -282,7 +295,7 @@ def detail(key: int, request: Request):
         analysis = job.analysis if analysis_state == "current" else evaluate(job, match_records)
         gaps = missing(app)
         requirement_warnings = list(dict.fromkeys(analysis["concerns"] + analysis.get("unresolved_requirements", [])))
-        quality_warnings = sorted({issue for doc in selected_docs for issue in quality_review(doc)["blocking"]})
+        quality_warnings = quality_blockers(db, app)
         warnings = quality_warnings + sorted({issue for doc in selected_docs for issue in quality_review(doc)["suggestions"]})
         if not app.letter_id:
             warnings.append("Generate or select a motivation letter PDF if the employer requests one.")
@@ -309,6 +322,7 @@ def detail(key: int, request: Request):
             "analysis_state": analysis_state,
             "requirements_to_review": requirement_warnings,
             "warnings": warnings,
+            "quality_blockers": quality_warnings,
             "verified_answers": answer_memory(db),
             "missing": gaps,
             "transitions": TRANSITIONS[app.status],
@@ -383,7 +397,10 @@ def change(key: int, body: Change, request: Request):
             )
         approval = None
         if app.status == "shortlisted" and body.status == "preparing":
-            seed(db, app, db.get_one(Job, app.job_id), request)
+            job = db.get_one(Job, app.job_id)
+            if job.unavailable:
+                raise HTTPException(409, "Verify availability before preparing this application.")
+            seed(db, app, job, request)
         if body.status in {"awaiting_approval", "approved"}:
             if gaps := missing(app):
                 raise HTTPException(422, " ".join(gaps))
@@ -400,7 +417,12 @@ def change(key: int, body: Change, request: Request):
                     raise HTTPException(
                         422, "Confirm approval of the reviewed package."
                     )
+                warnings = quality_blockers(db, app)
+                if warnings and not body.acknowledge_quality:
+                    raise HTTPException(422, "Acknowledge the current document quality warnings before approval.")
                 approval = app.approval = {"digest": digest, "package": envelope}
+                if warnings:
+                    approval["quality_acknowledged"] = warnings
         if body.status == "applied":
             if not body.confirmed:
                 raise HTTPException(422, "Confirm that you submitted this application.")
@@ -434,6 +456,8 @@ async def generate_cv(key: int, body: Revision, request: Request):
                 409,
                 "Generate a CV while preparing an application without an attached CV.",
             )
+        if db.get_one(Job, app.job_id).unavailable:
+            raise HTTPException(409, "Verify availability before preparing this application.")
         options = Options(job_id=app.job_id, language=app.contents["language"])
     prepared = document_api.prepare(options, request)
     created = await document_api.generate(
@@ -457,6 +481,8 @@ async def generate_letter(key: int, body: Revision, request: Request):
         app = get(db, key, body.revision)
         if app.status != "preparing" or not app.contents["letter"].strip():
             raise HTTPException(409, "Save a motivation letter draft while preparing the application.")
+        if db.get_one(Job, app.job_id).unavailable:
+            raise HTTPException(409, "Verify availability before preparing this application.")
         options = Options(job_id=app.job_id, language=app.contents["language"], kind="letter")
         content = app.contents["letter"]
     prepared = document_api.prepare(options, request)
