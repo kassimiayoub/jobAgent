@@ -13,13 +13,13 @@ RULES = {
     "confirmation": r"application (?:received|confirmation)|received your application|candidature .*recue|reception de votre candidature",
     "response": r"your application|votre candidature|recruiter|recruteur",
 }
-BROADCAST = {"job_alert", "alert_confirmation", "newsletter"}
-CATEGORIES = [*RULES, "job_alert", "alert_confirmation", "newsletter", "uncertain", "unrelated"]
+BROADCAST = {"job_alert", "alert_confirmation", "newsletter", "promotion"}
+CATEGORIES = [*RULES, "job_alert", "alert_confirmation", "newsletter", "promotion", "uncertain", "unrelated"]
 ALERT = re.compile(
     r"\b(job alerts?|new jobs?|jobs matching|recommended jobs|"
     r"alertes? (?:d['’]emploi|emplois?|pour)|nouvelles? offres?(?: d['’]emploi)?)\b"
 )
-PROVIDER_DOMAINS = {"linkedin.com", "indeed.com", "indeedemail.com", "indeedmail.com"}
+PROVIDER_DOMAINS = {"linkedin.com", "indeed.com", "indeedemail.com", "indeedmail.com", "jooble.org", "jooble.com"}
 ALERT_SETUP = re.compile(
     r"\b(?:a ete creee?|cree avec succes|est active|a ete activee?|alert (?:has been )?(?:created|activated)|"
     r"(?:created|activated) (?:a |your )?job alert|confirm (?:your )?job alert|"
@@ -27,33 +27,59 @@ ALERT_SETUP = re.compile(
     r"subscribed to (?:a |your )?job alert)\b"
 )
 NEWS = re.compile(r"\b(newsletter|career advice|interview tips|interview questions|conseils? (?:carriere|pour|d.entretien)|preparer (?:un|votre) entretien|mail de remerciement|thank.you email (?:after|following))\b")
-INTERVIEW_INTENT = re.compile(
-    r"\b(invite|invitation|invitons|convoqu\w*|schedule|scheduled|planifi\w*|propos\w*|"
-    r"availability|available|disponib\w*|confirm\w*|pour votre candidature)\b"
+INTERVIEW_ACTION = re.compile(
+    r"\b(?:we (?:would like to |are pleased to )?invite you|invite you (?:to|for|on)|"
+    r"(?:nous )?vous invitons|vous etes convoque\w*|convenir d.un entretien|"
+    r"(?:schedule|confirm|planifier|confirmer) (?:an? |your |un |votre |the |l[’'])?(?:interview|entretien)|"
+    r"(?:interview|entretien) (?:pour votre candidature|for your application))\b"
 )
+PERSONAL = re.compile(r"\b(?:your application|votre candidature|reply to this email|"
+                      r"repondre a ce (?:mail|message)|your interview|votre entretien)\b")
+SCHEDULING = re.compile(r"\b(?:availability|available|disponib\w*|scheduled|prevu\w*|"
+                        r"teams|meet|zoom|utc|time zone|fuseau horaire)\b")
+TEST_ACTION = re.compile(r"\b(?:complete|submit|deadline|due (?:on|by)|assessment invitation|"
+                         r"realiser|effectuer|remettre|soumettre|date limite|avant le|consignes)\b")
+PROMOTION = re.compile(r"\b(?:download (?:the |our )?app|telechargez (?:notre |l[’']|la )?application|"
+                      r"(?:mobile app|application mobile)|premium|limited.time offer|offre promotionnelle)\b")
+NEW_LISTINGS = re.compile(r"\b(?:new jobs?|jobs matching|recommended jobs|nouvelles? offres?|"
+                         r"offres? recentes?|view jobs|voir les offres|apply now|postulez)\b")
 
 
-def broadcast_category(sender, subject, excerpt, headers):
+def provider_domain(sender):
     domain = parseaddr(sender)[1].rpartition("@")[2].casefold()
-    provider = any(domain == host or domain.endswith("." + host)
-                   for host in PROVIDER_DOMAINS)
-    headline = fold(subject)
-    if provider and ALERT.search(headline):
-        if ALERT_SETUP.search(headline) or (re.search(r"\b(?:alerts?|alertes?)\b", headline)
-                                            and ALERT_SETUP.search(fold(excerpt[:240]))):
-            return "alert_confirmation"
-        return "job_alert"
-    recruiting = re.search(r"\b(?:career|carriere|interview|entretien|job|emploi|recrutement)\b", headline)
-    if ((provider or recruiting) and NEWS.search(headline)) or ((provider or headers.get("list-unsubscribe")) and NEWS.search(fold(excerpt))):
-        return "newsletter"
-    return None
+    return next((host for host in sorted(PROVIDER_DOMAINS) if domain == host or domain.endswith("." + host)), None)
 
 
 def has_interview_intent(subject, excerpt):
     text = fold(subject + " " + excerpt)
-    return not NEWS.search(fold(subject)) and bool(re.search(RULES["interview"], text) and INTERVIEW_INTENT.search(text))
+    if not re.search(r"\b(?:interview|entretien)\b", text):
+        return False
+    if INTERVIEW_ACTION.search(text):
+        return True
+    explicit = re.search(r"\b(?:interview invitation|invitation [aà] (?:un |l[’'])?entretien)\b", fold(subject))
+    when = evidence(text)
+    return bool((explicit or SCHEDULING.search(text)) and (when["dates"] or when["times"])
+                and not NEWS.search(fold(subject)))
 
 
+def broadcast_category(sender, subject, excerpt, headers):
+    provider = provider_domain(sender)
+    headline, snippet = fold(subject), fold(excerpt)
+    # A concrete scheduling request can appear alongside generic boilerplate.
+    if has_interview_intent(subject, excerpt) or (
+            PERSONAL.search(snippet) and re.search(RULES["technical_test"], snippet) and TEST_ACTION.search(snippet)):
+        return None
+    if provider and (ALERT.search(headline) or "alerte" in headline) and (
+            ALERT_SETUP.search(headline) or ALERT_SETUP.search(snippet[:240])):
+        return "alert_confirmation"
+    if provider and (NEW_LISTINGS.search(headline) or ALERT.search(headline) and NEW_LISTINGS.search(snippet)):
+        return "job_alert"
+    recruiting = re.search(r"\b(?:career|carriere|interview|entretien|job|emploi|recrutement)\b", headline)
+    if ((provider or recruiting) and NEWS.search(headline)) or ((provider or headers.get("list-unsubscribe")) and NEWS.search(snippet)):
+        return "newsletter"
+    if (provider or headers.get("list-unsubscribe")) and PROMOTION.search(headline + " " + snippet):
+        return "promotion"
+    return None
 
 
 def reply_draft(category, text, language=None):
@@ -82,6 +108,7 @@ def inspect_message(raw, applications):
     matches = [
         category for category, pattern in RULES.items() if re.search(pattern, text)
         and (category != "interview" or has_interview_intent(subject, excerpt))
+        and (category != "technical_test" or TEST_ACTION.search(text) or PERSONAL.search(text))
     ] if not broadcast else []
     domain = parseaddr(sender)[1].partition("@")[2].lower().split(".")
     candidates = []
@@ -105,6 +132,8 @@ def inspect_message(raw, applications):
     ):
         return None
     specific = [c for c in matches if c != "response"]
+    if len(specific) > 1 and "confirmation" in specific:
+        specific.remove("confirmation")  # Receipt wording can accompany the next concrete step.
     category = broadcast or (
         specific[0]
         if len(specific) == 1
@@ -146,5 +175,6 @@ def inspect_message(raw, applications):
             test_deadline=dates if category == "technical_test" else [],
             documents=list(dict.fromkeys(docs)),
             schedule=schedule,
+            list_mail=bool(headers.get("list-unsubscribe")),
         ),
     )

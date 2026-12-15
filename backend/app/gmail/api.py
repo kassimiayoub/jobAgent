@@ -6,20 +6,24 @@ from typing import Literal
 from urllib.parse import quote
 
 import httpx
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select, func
 from sqlalchemy.orm import Session
 
+from app.calendar.invitations import LINK
 from app.applications.models import Application
 from app.applications.workflow import write
+from app.discovery.api import ManualListing, listing_identity, save_manual_listing
+from app.discovery.rules import INTERN, fold, normalized_employer, safe_url
 from app.discovery.models import Job
 from app.documents.api import read_document, filename, metadata, recruiter_filename
 from app.documents.models import Document
 from app.documents.content import email_parts
+from app.documents.quality import attachment_claims
 from app.profile.store import verified_entries
-from app.gmail.classify import BROADCAST, CATEGORIES, broadcast_category, inspect_message, reply_draft
-from app.gmail.models import Mailbox, Message, Outgoing
+from app.gmail.classify import BROADCAST, CATEGORIES, broadcast_category, inspect_message, provider_domain, reply_draft
+from app.gmail.models import Mailbox, Message, Outgoing, OutgoingVersion
 
 router = APIRouter(prefix="/api/profile/gmail", tags=["Gmail"])
 
@@ -182,9 +186,14 @@ def sync(request: Request):
                     db.add(Message(**fields))
                     added += 1
             db.merge(Mailbox(account=owner, cursor=cursor, error=None))
+        scanned = min(10, max(0, len(ids) - offset))
+        uncertain = sum(m["category"] == "uncertain" for m in messages)
+        relevant = sum(m["category"] not in {"newsletter", "alert_confirmation", "promotion", "uncertain"}
+                       for m in messages)
         return {
-            "added": added,
-            "scanned": min(10, max(0, len(ids) - offset)),
+            "added": added, "scanned": scanned, "classified": len(messages),
+            "relevant": relevant, "ignored": scanned - relevant - uncertain, "uncertain": uncertain,
+            "remaining_in_page": max(0, len(ids) - offset - scanned),
             "more": bool(cursor.get("page") or cursor.get("offset")),
         }
     except HTTPException:
@@ -204,11 +213,83 @@ def sync(request: Request):
         state.gmail_ops.release()
 
 
-def legacy_broadcast(message):
-    if message.category not in {"interview", "job_alert"}:
+def proposed_classification(message):
+    if message.confirmed or message.category == "unrelated":
         return None
-    category = broadcast_category(message.sender, message.subject, message.excerpt, {})
-    return category if category and category != message.category else None
+    headers = [{"name": "from", "value": message.sender}, {"name": "subject", "value": message.subject}]
+    if message.facts.get("list_mail"):
+        headers.append({"name": "list-unsubscribe", "value": "present"})
+    return inspect_message({"payload": {"headers": headers}, "snippet": message.excerpt}, [])
+
+
+def legacy_broadcast(message):
+    proposed = proposed_classification(message)
+    if proposed and proposed["category"] in BROADCAST and proposed["category"] != message.category:
+        return proposed["category"]
+    return None
+
+
+def apply_classification(message, classification):
+    message.category = classification["category"]
+    for field in ("interview_date_time", "test_deadline", "schedule", "requested_action"):
+        message.facts = message.facts | {field: classification["facts"][field]}
+
+
+@router.post("/messages/reclassify")
+def reclassify(request: Request, after: int = Query(0, ge=0)):
+    owner = account(request)
+    with write(request.app.state.engine) as db:
+        rows = db.scalars(select(Message).where(Message.account == owner, ~Message.confirmed,
+                         Message.category != "unrelated", Message.id > after).order_by(Message.id).limit(51)).all()
+        changed = 0
+        for message in rows[:50]:
+            proposed = proposed_classification(message)
+            category = proposed["category"] if proposed else "uncertain"
+            if category != message.category:
+                apply_classification(message, proposed or {"category": category, "facts": {
+                    "interview_date_time": [], "test_deadline": [], "schedule": {}, "requested_action": "",
+                }})
+                changed += 1
+        return {"scanned": min(len(rows), 50), "changed": changed, "next_after": rows[49].id if len(rows) > 50 else None}
+
+
+def native_lead(message):
+    """Only use a direct single-listing link and explicit fields available in the authorized excerpt."""
+    provider = provider_domain(message.sender)
+    if not provider or message.category != "job_alert" or broadcast_category(
+            message.sender, message.subject, message.excerpt, {}) != "job_alert":
+        return None
+    links = set()
+    for match in LINK.findall(message.excerpt):
+        if url := safe_url(match.rstrip(".,;)")):
+            canonical, source, external = listing_identity(url)
+            if external and (source == "linkedin-manual" and provider == "linkedin.com"
+                             or source == "indeed-manual" and provider.startswith("indeed")):
+                links.add(canonical)
+    if len(links) != 1:
+        return None
+    fields = {}
+    for field, names in (("title", r"title|position|poste|intitulé"),
+                         ("company", r"company|employer|entreprise|employeur"),
+                         ("location", r"location|lieu|localisation")):
+        matches = re.findall(rf"(?im)^\s*(?:{names})\s*:\s*([^\n]{{1,150}})$", message.excerpt)
+        if len(matches) != 1:
+            return None
+        fields[field] = matches[0].strip()
+    company, _ = normalized_employer(fields["company"], fields["title"], "")
+    if not company or not INTERN.search(fold(fields["title"])):
+        return None
+    return ManualListing(url=links.pop(), **(fields | {"company": company}))
+
+
+@router.post("/messages/{key}/import-listing")
+def import_native_listing(key: int, request: Request):
+    with Session(request.app.state.engine) as db:
+        message = owned(db, Message, key, account(request))
+        lead = native_lead(message)
+        if not lead:
+            raise HTTPException(422, "The alert excerpt needs one direct posting link, internship title, employer and location. Use manual import for other alerts.")
+    return save_manual_listing(lead, request, provenance="native_alert")
 
 
 @router.get("/messages")
@@ -236,7 +317,7 @@ def messages(request: Request, before: int | None = None):
                     "application_id",
                     "facts",
                 )
-            } | {"suggested_broadcast_category": legacy_broadcast(m)}
+            } | {"suggested_broadcast_category": legacy_broadcast(m), "native_listing": native_lead(m)}
             for m in db.scalars(stmt)
         ]
 
@@ -252,9 +333,8 @@ def apply_broadcast_category(key: int, request: Request):
         message = owned(db, Message, key, account(request))
         if not (category := legacy_broadcast(message)):
             raise HTTPException(409, "No current broadcast classification to apply.")
-        message.category, message.confirmed, message.application_id = category, True, None
-        message.facts = {key: value for key, value in message.facts.items()
-                         if key not in {"company", "position", "schedule"}}
+        apply_classification(message, proposed_classification(message))
+        message.confirmed = True
     return {"category": category}
 
 
@@ -366,6 +446,7 @@ def material(db, owner, content, request):
             raise HTTPException(409, "Review the message association before replying.")
     manifest = []
     kinds = set()
+    pdf_kinds = set()
     job = db.get(Job, app.job_id) if app else None
     candidate = app.contents["name"] if app else ""
     if content.attachments and not candidate:
@@ -386,6 +467,8 @@ def material(db, owner, content, request):
             raise HTTPException(422, "Choose at most one CV and one motivation letter.")
         kinds.add(d.kind)
         pdf = d.kind == "cv" or bool(d.pdf_sha256)
+        if pdf:
+            pdf_kinds.add(d.kind)
         data = read_document(d, request, pdf=bool(d.pdf_sha256))
         name = (
             recruiter_filename(candidate, d.kind, job.company)
@@ -395,6 +478,8 @@ def material(db, owner, content, request):
             "id": key, "version": d.version, "filename": name,
             "sha256": hashlib.sha256(data).hexdigest(),
         })
+    if attachment_claims(content.body) - pdf_kinds:
+        raise HTTPException(422, "Select the PDF attachments mentioned in the message or edit the attachment statement.")
     review = {
         "account": owner,
         "content": content.model_dump(),
@@ -519,10 +604,35 @@ def edit(key: int, revision: int, body: Content, request: Request):
         if row.revision != revision or row.state not in ("draft", "approved"):
             raise HTTPException(409, "Draft changed. Reopen the latest version.")
         preview, digest = material(db, owner, body, request)
+        db.add(OutgoingVersion(draft_id=row.id, revision=row.revision, content=row.content, digest=row.digest))
         row.revision += 1
         row.content, row.digest, row.state = body.model_dump(), digest, "draft"
         row.application_id, row.message_id = body.application_id, body.message_id
         return {"id": key, "revision": row.revision, "preview": preview, "digest": digest}
+
+
+@router.get("/drafts/{key}/versions")
+def draft_versions(key: int, request: Request, before: int | None = Query(None, ge=1)):
+    with Session(request.app.state.engine) as db:
+        owned(db, Outgoing, key, account(request))
+        query = select(OutgoingVersion).where(OutgoingVersion.draft_id == key)
+        if before:
+            query = query.where(OutgoingVersion.revision < before)
+        return [{"revision": row.revision, "content": row.content} for row in
+                db.scalars(query.order_by(OutgoingVersion.revision.desc()).limit(20))]
+
+
+@router.get("/drafts/{key}/verify")
+def verify_draft(key: int, revision: int, request: Request):
+    owner = account(request)
+    with Session(request.app.state.engine) as db:
+        row = owned(db, Outgoing, key, owner)
+        if row.revision != revision or row.state not in {"draft", "approved"}:
+            raise HTTPException(409, "Draft changed. Reopen the latest version.")
+        preview, digest = material(db, owner, Content.model_validate(row.content), request)
+        if digest != row.digest:
+            raise HTTPException(409, "The selected files changed. Review the email and save a new draft version.")
+        return {"id": key, "revision": revision, "preview": preview, "digest": digest}
 
 
 @router.get("/drafts")

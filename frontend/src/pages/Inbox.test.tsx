@@ -19,6 +19,7 @@ it("copies a reviewed recruiter reply locally without a send action", async () =
     if (path === "/status") return Response.json({ configured: true, account: "candidate@example.test", sending: true })
     if (path === "/messages") return Response.json([{ id: 1, subject: "Interview", sender: "hr@example.test", received: 100, category: "interview", facts: {}, excerpt: "Invite", application_id: null }])
     if (path.startsWith("/compose")) return Response.json({ ...content, documents: [] })
+    if (path === "/drafts/8/verify?revision=1") return Response.json({ id: 8, revision: 1, digest: "reviewed", preview: { content, account: "candidate@example.test", files: [] } })
     if (path === "/drafts") return Response.json(init.method === "POST" ? { id: 8, revision: 1, digest: "reviewed", preview: { content, account: "candidate@example.test", files: [] } } : [])
     return Response.json({ items: [] })
   })

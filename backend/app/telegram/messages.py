@@ -1,18 +1,19 @@
 """Bounded event summaries. Never include profile fields, email bodies or document text."""
 
 import os
-from datetime import datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 from urllib.parse import urlsplit, urlunsplit
 
-from sqlalchemy import String, cast, exists, func, literal, or_, select
+from sqlalchemy import String, and_, cast, exists, func, literal, or_, select
 
 from app.applications.models import Application
 from app.calendar.models import Interview
 from app.database import Activity
+from app.discovery.availability import active_opportunities, availability
 from app.discovery.jooble import SOURCE as JOOBLE, listing_link
 from app.discovery.models import DuplicateReview, Job
-from app.discovery.rules import freshness, safe_url
+from app.discovery.rules import safe_url
 from app.gmail.models import Mailbox, Message
 from app.gmail.classify import BROADCAST, broadcast_category
 from app.matching.rules import VERSION
@@ -28,7 +29,7 @@ CATEGORY_BY_PREFIX = {
 CATEGORIES = {
     "jobs": "Relevant new internships",
     "daily_summary": "Daily newly published internship summary",
-    "high_match": "High-match internships",
+    "high_match": "Verified open internships with matching evidence",
     "packages": "Prepared and awaiting-approval packages",
     "recruiters": "Recruiter responses",
     "invitations": "Interview invitations and technical test messages",
@@ -87,10 +88,61 @@ def analysis_hint(job):
             + " · " + clean(analysis.get("eligibility", "Eligibility needs confirmation")))
 
 
-def job_notification(label, job):
+def job_notification(job, now, *, assessed=False):
+    status = availability(job, now)
+    incomplete = job.description_is_snippet or not job.has_description or not job.company
+    label = ("Incomplete internship lead" if incomplete else
+             "Internship with matching evidence" if assessed else
+             "Verified open internship" if status == "open" else "Internship to verify")
     publication = f"Published: {job.published}" if job.published else "Publication date unknown"
-    return "\n".join(filter(None, (label, opportunity(job), publication, analysis_hint(job),
-                                    public_application(job), f"Review: {LOCAL}/jobs/{job.id}")))
+    status_text = "Availability verified open" if status == "open" else "Availability unverified"
+    return "\n".join(filter(None, (label, opportunity(job), publication, status_text, analysis_hint(job),
+                                      public_application(job), f"Review: {LOCAL}/jobs/{job.id}")))
+
+
+def digest_message(db, day, now):
+    rows = db.scalars(select(Job).where(Job.published == day, *active_opportunities(now)).order_by(
+        func.matches_location("Morocco", Job.location).desc(),
+        Job.match_score.desc(), Job.priority.desc(), Job.id,
+    ).limit(3)).all()
+    if not rows:
+        return None
+    lines = [f"Internships published {day.isoformat()}"]
+    for job in rows:
+        lines.append(f"{opportunity(job)} · " + ("Verified open" if availability(job, now) == "open" else "Availability unverified"))
+        lines.append(public_application(job) or f"Review locally: {LOCAL}/jobs/{job.id}")
+    lines.append(f"All results: {LOCAL}/discovery")
+    return "\n".join(lines)
+
+
+def refresh_delivery(db, key, now, minimum_score, text):
+    """Recheck mutable eligibility at dispatch, including queued retries."""
+    prefix, _, identity = key.partition(":")
+    when = datetime.fromtimestamp(now, UTC)
+    if prefix in {"job", "match"}:
+        query = select(Job).where(Job.id == int(identity), *active_opportunities(when), Job.priority >= 2)
+        if prefix == "match":
+            query = query.where(*strong_assessment(minimum_score), Job.availability_verified_at.is_not(None))
+        job = db.scalar(query)
+        if not job or prefix == "match" and availability(job, when) != "open":
+            return None
+        return job_notification(job, when, assessed=prefix == "match")
+    if prefix == "digest":
+        return digest_message(db, date.fromisoformat(identity), when)
+    if prefix in {"invitation", "recruiter"}:
+        message = db.get(Message, int(identity))
+        if not message or message.category in BROADCAST | {"unrelated", "uncertain"}:
+            return None
+        if not message.confirmed and broadcast_category(message.sender, message.subject, message.excerpt, {}):
+            return None
+        if (prefix == "invitation") != (message.category in {"interview", "technical_test"}):
+            return None
+    if prefix == "reminder":
+        key_id, starts = map(int, identity.split(":"))
+        interview = db.get(Interview, key_id)
+        if not interview or interview.state not in REMINDER_STATES or interview.starts != starts or starts < now:
+            return None
+    return text
 
 
 def interview_when(row):
@@ -122,12 +174,15 @@ def opportunity_delivery(db, owner, job, prefix, selected):
     return True
 
 
+REMINDER_STATES = ("synced", "draft", "external", "pending")
+
+
 def reminder_events(db, cfg, now):
     result = []
     if "reminders" in cfg.notifications:
         key = literal("reminder:") + cast(Interview.id, String) + literal(":") + cast(Interview.starts, String)
         plans = db.scalars(select(Interview).where(
-            Interview.state.in_(["synced", "draft", "external", "pending"]),
+            Interview.state.in_(REMINDER_STATES),
             Interview.starts.between(now, now + 24 * 3600), ~taken(cfg.owner, key),
         ).order_by(Interview.starts).limit(12))
         for row in plans:
@@ -150,46 +205,29 @@ def notification_events(db, cfg, cursor, now, gmail_owner, match_error, scope=No
     result = []
 
     selected = set()
-    jobs = db.scalars(select(Job).where(Job.id > scans["jobs"]).order_by(Job.id).limit(35))
-    for job in jobs:
+    when = datetime.fromtimestamp(now, UTC)
+    eligible = active_opportunities(when)
+    jobs = db.execute(select(Job, and_(*eligible, Job.priority >= 2)).where(Job.id > scans["jobs"]).order_by(Job.id).limit(35))
+    for job, active in jobs:
         scans["jobs"] = job.id
-        if ("jobs" in settings and job.priority > 0 and job.state != "dismissed" and not job.unavailable
-                and freshness(job.published) != "stale" and opportunity_delivery(db, cfg.owner, job, "job", selected)):
-            incomplete = job.description_is_snippet or not job.has_description
-            label = ("Potential opportunity · incomplete listing" if incomplete and job.source == JOOBLE else
-                     "New relevant internship · potential opportunity" if job.priority >= 4 else "Potential internship")
-            result.append((f"job:{job.id}", job_notification(label, job)))
+        if ("jobs" in settings and active and opportunity_delivery(db, cfg.owner, job, "job", selected)):
+            result.append((f"job:{job.id}", job_notification(job, when)))
 
     if "high_match" in settings:
         key = literal("match:") + cast(Job.id, String)
         jobs = db.scalars(select(Job).where(
-            Job.state != "dismissed", ~Job.unavailable, *strong_assessment(cfg.minimum_score), ~taken(cfg.owner, key),
-        ).order_by(Job.last_seen.desc(), Job.id).limit(12))
+            *eligible, Job.priority >= 4, Job.availability_verified_at.is_not(None),
+            *strong_assessment(cfg.minimum_score), ~taken(cfg.owner, key),
+        ).order_by(Job.availability_verified_at.desc(), Job.id).limit(12))
         for job in jobs:
-            if freshness(job.published) != "stale" and opportunity_delivery(db, cfg.owner, job, "match", selected):
-                result.append((f"match:{job.id}", job_notification("High-match internship · strong evidence", job)))
+            if availability(job, when) == "open" and opportunity_delivery(db, cfg.owner, job, "match", selected):
+                result.append((f"match:{job.id}", job_notification(job, when, assessed=True)))
 
     if "daily_summary" in settings:
-        local = datetime.fromtimestamp(now, ZoneInfo("Africa/Casablanca"))
-        day = local.date() - timedelta(days=1)
+        day = datetime.fromtimestamp(now, ZoneInfo("Africa/Casablanca")).date() - timedelta(days=1)
         key = f"digest:{day.isoformat()}"
-        if not db.scalar(select(taken(cfg.owner, key))):
-            filters = (Job.published == day, Job.priority > 0, ~Job.unavailable, Job.state != "dismissed")
-            relevant, strong = db.execute(select(
-                func.count(Job.id), func.count(Job.id).filter(*strong_assessment(cfg.minimum_score)),
-            ).where(*filters)).one()
-            if relevant:
-                shortlist = db.scalars(select(Job).where(*filters).order_by(
-                    func.matches_location("Morocco", Job.location).desc(),
-                    Job.match_score.desc(), Job.priority.desc(), Job.id,
-                ).limit(3))
-                lines = [f"Internships published {day.isoformat()}",
-                         f"{relevant} relevant listings · {strong} strong matches"]
-                for job in shortlist:
-                    lines.append(opportunity(job))
-                    lines.append(public_application(job) or f"Review locally: {LOCAL}/jobs/{job.id}")
-                lines.append(f"All results: {LOCAL}/discovery")
-                result.append((key, "\n".join(lines)))
+        if not db.scalar(select(taken(cfg.owner, key))) and (message := digest_message(db, day, when)):
+            result.append((key, message))
 
     if "packages" in settings:
         for status, prefix, label in (
@@ -215,7 +253,7 @@ def notification_events(db, cfg, cursor, now, gmail_owner, match_error, scope=No
         scans["mail"] = message.id
         if not gmail_owner or message.account != gmail_owner:
             continue
-        if (message.category in BROADCAST or broadcast_category(message.sender, message.subject, message.excerpt, {})):
+        if message.category in BROADCAST or not message.confirmed and broadcast_category(message.sender, message.subject, message.excerpt, {}):
             continue
         if message.category in ("interview", "technical_test"):
             if "invitations" not in settings:
@@ -262,8 +300,9 @@ def command_reply(db, command, now):
         queue = db.scalar(select(func.count(Application.id)).where(Application.status == "awaiting_approval"))
         return f"JobAgent is running.\n{total} stored internships · {queue} applications awaiting approval.\nOpen locally: {LOCAL}"
     if command == "/jobs":
-        rows = db.scalars(select(Job).where(Job.priority > 0, Job.state != "dismissed").order_by(Job.id.desc()).limit(4))
-        lines = [f"{opportunity(row)}\n{LOCAL}/jobs/{row.id}" for row in rows]
+        when = datetime.fromtimestamp(now, UTC)
+        rows = db.scalars(select(Job).where(*active_opportunities(when), Job.priority >= 2).order_by(Job.id.desc()).limit(4))
+        lines = [job_notification(row, when) for row in rows]
         return "\n\n".join(lines) or f"No relevant jobs yet. {LOCAL}/discovery"
     if command == "/applications":
         rows = db.execute(select(Application, Job).join(Job, Job.id == Application.job_id).order_by(Application.id.desc()).limit(4))

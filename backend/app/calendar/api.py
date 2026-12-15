@@ -287,7 +287,7 @@ def invitations(request: Request):
     with Session(state.engine) as db:
         rows = db.scalars(select(Message).where(Message.account == owner,
             Message.category.in_(["interview", "technical_test"])).order_by(Message.id.desc()).limit(50))
-        return [invitation(m) for m in rows if not broadcast_category(m.sender, m.subject, m.excerpt, {})
+        return [invitation(m) for m in rows if (m.confirmed or not broadcast_category(m.sender, m.subject, m.excerpt, {}))
                 and (m.confirmed or m.category != "interview" or has_interview_intent(m.subject, m.excerpt))]
 
 
@@ -313,7 +313,7 @@ def more_content(key: int, request: Request):
         raise HTTPException(409, "Connect Gmail read access first.") from None
     with Session(state.engine) as db:
         m = db.get(Message, key)
-        if not m or m.account != owner or m.category not in {"interview", "technical_test"} or broadcast_category(m.sender, m.subject, m.excerpt, {}):
+        if not m or m.account != owner or m.category not in {"interview", "technical_test"} or not m.confirmed and broadcast_category(m.sender, m.subject, m.excerpt, {}):
             raise HTTPException(404, "Recruiter message unavailable.")
     try:
         payload = state.gmail.call(token, "GET", "/messages/" + quote(m.remote, safe=""),

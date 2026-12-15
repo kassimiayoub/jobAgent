@@ -109,6 +109,8 @@ def test_notification_summaries_and_deduplication(client, configured, monkeypatc
     role = job(client,"Software Developer Intern")
     app = client.post(APPLICATIONS,json={"job_id":role}).json()["id"]
     with write(worker.engine) as db:
+        from app.discovery.availability import record_evidence
+        record_evidence(db.get(Job,role), closed=False, source="owner")
         db.get(Job,role).match_score = 92
         db.get(Job,role).analysis = {"version": VERSION, "required_gaps": []}
         application = db.get(Application,app)
@@ -128,7 +130,7 @@ def test_notification_summaries_and_deduplication(client, configured, monkeypatc
         deliveries = list(db.scalars(select(Delivery)))
         assert len(deliveries) == 8
         messages = "\n".join(row.message for row in deliveries)
-    for label in ("New relevant internship", "High-match internship", "Match 92",
+    for label in ("Verified open internship", "Internship with matching evidence", "Match 92",
                   "Application awaiting approval", "Recruiter response", "Review interview invitation",
                   "Technical test deadline", "Discovery search failed"):
         assert label in messages

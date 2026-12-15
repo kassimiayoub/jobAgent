@@ -42,3 +42,12 @@ class Outgoing(Base):
     state: Mapped[str]
     digest: Mapped[str | None]
     remote: Mapped[str | None]
+
+
+class OutgoingVersion(Base):
+    __tablename__ = "gmail_outgoing_version"
+
+    draft_id: Mapped[int] = mapped_column(ForeignKey("gmail_outgoing.id", ondelete="CASCADE"), primary_key=True)
+    revision: Mapped[int] = mapped_column(primary_key=True)
+    content: Mapped[dict] = mapped_column(JSON)
+    digest: Mapped[str | None]

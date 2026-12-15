@@ -15,7 +15,7 @@ from app.applications.workflow import write
 from app.database import Activity
 from app.discovery.models import Job
 from app.gmail.models import Message
-from app.telegram.messages import CATEGORY_BY_PREFIX, command_reply, notification_events
+from app.telegram.messages import CATEGORY_BY_PREFIX, command_reply, notification_events, refresh_delivery
 from app.telegram.models import Delivery, TelegramCursor, TelegramSettings
 from app.telegram.transport import Bot, BotError
 
@@ -135,9 +135,13 @@ class TelegramWorker:
                 if category and category not in cfg.notifications:
                     row.state, row.message = "skipped", ""
                     return row.state
+                text = refresh_delivery(db, key, now, cfg.minimum_score, row.message)
+                if not text:
+                    row.state, row.message = "skipped", ""
+                    return row.state
                 row.state = "dispatching"
                 row.attempts += 1
-                attempts, text = row.attempts, row.message
+                attempts = row.attempts
             try:
                 await self.bot.call(cfg.token, "sendMessage", chat_id=cfg.chat_id, text=text,
                                     link_preview_options={"is_disabled": True})

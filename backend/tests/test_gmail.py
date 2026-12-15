@@ -67,7 +67,7 @@ def test_mail_workflow(client, directory, monkeypatch):
             "/messages/2":mail("Your application", "Thank you."),
         }[path]
     monkeypatch.setattr(google,"call",call)
-    assert c.post(G+"/sync").json() == {"added":2,"more":False,"scanned":3}
+    assert c.post(G+"/sync").json() == {"added":2,"more":False,"scanned":3,"classified":2,"relevant":2,"ignored":1,"uncertain":0,"remaining_in_page":0}
     assert c.post(G+"/sync").json()["added"] == 0
     ambiguous, invite = c.get(G+"/messages").json()
     assert ambiguous["application_id"] is None
@@ -92,6 +92,9 @@ def test_mail_workflow(client, directory, monkeypatch):
         assert next(row for row in c.get(G+"/drafts").json() if row["id"] == saved["id"])["state"] == "approved"
         updated = c.post(path+"/edit?revision=1",json=fields).raise_for_status().json()
         assert updated["revision"] == 2
+        assert c.get(path + "/versions").raise_for_status().json() == [{"revision": 1, "content": fields | {"message_id": message_id}}]
+        assert c.get(path + "/verify?revision=1").status_code == 409
+        assert c.get(path + "/verify?revision=2").raise_for_status().json()["digest"] == updated["digest"]
         assert c.post(path+"/edit?revision=1",json=fields).status_code == 409
     assert c.post(G+"/drafts", json=fields|{"attachments":[attachment, attachment]}).status_code == 422
     assert c.get(G+"/drafts",headers={"Origin":"https://other.test"}).status_code == 403
@@ -174,11 +177,11 @@ def test_cursor_recovery_and_account_isolation(client, monkeypatch):
             expired.raise_for_status()
         return mail("Internship update", "More details to follow.")
     monkeypatch.setattr(google,"call",api)
-    assert client.post(G+"/sync").json() == {"added":1,"more":True,"scanned":1}
+    assert client.post(G+"/sync").json() == {"added":1,"more":True,"scanned":1,"classified":1,"relevant":0,"ignored":0,"uncertain":1,"remaining_in_page":0}
     assert client.get(G+"/status").json()["more"]
-    assert client.post(G+"/sync").json() == {"added":0,"more":False,"scanned":0}
+    assert client.post(G+"/sync").json() == {"added":0,"more":False,"scanned":0,"classified":0,"relevant":0,"ignored":0,"uncertain":0,"remaining_in_page":0}
     assert client.post(G+"/sync").status_code == 409
-    assert client.post(G+"/sync").json() == {"added":0,"more":True,"scanned":1}
+    assert client.post(G+"/sync").json() == {"added":0,"more":True,"scanned":1,"classified":1,"relevant":0,"ignored":0,"uncertain":1,"remaining_in_page":0}
     m = client.get(G+"/messages").json()[0]
     assert m["category"] == "uncertain"
 

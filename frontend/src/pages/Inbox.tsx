@@ -18,13 +18,14 @@ type Mail = {
   id: number
   category: string
   suggested_broadcast_category?: string | null
+  native_listing?: { title: string; company: string; location: string } | null
   confirmed: boolean
   application_id: number | null
   sender: string
   subject: string
   excerpt: string
   received: number
-  facts: Record<string, string | string[]>
+  facts: Record<string, string | string[] | Record<string, unknown> | boolean>
 }
 type Content = {
   application_id: number | null
@@ -50,6 +51,7 @@ const categories = [
   "job_alert",
   "alert_confirmation",
   "newsletter",
+  "promotion",
   "response",
   "interview",
   "technical_test",
@@ -61,7 +63,7 @@ const categories = [
 ]
 
 const categoryLabels: Record<string, string> = {
-  job_alert: "Job alerts", alert_confirmation: "Alert confirmations", interview: "Interviews", newsletter: "Newsletters",
+  job_alert: "Job alerts", alert_confirmation: "Alert confirmations", interview: "Interviews", newsletter: "Career newsletters", promotion: "Promotions",
   response: "Recruiter responses", technical_test: "Technical tests", confirmation: "Application confirmations",
 }
 const categoryName = (category: string) => categoryLabels[category] ?? category.replaceAll("_", " ")
@@ -189,6 +191,7 @@ function Apps({ value, change }: { value: number | null; change: (n: number | nu
 }
 function Details({ mail, onReply }: { mail: Mail; onReply: (m: Mail, reply?: string) => void }) {
   const cache = useQueryClient()
+  const imported = useMutation({ mutationFn: () => gmail<{ id: number }>("/messages/" + mail.id + "/import-listing", {}) })
   const [category, choose] = useState(mail.category),
     [app, associate] = useState(mail.application_id)
   const review = useMutation({
@@ -229,16 +232,19 @@ function Details({ mail, onReply }: { mail: Mail; onReply: (m: Mail, reply?: str
       {mail.category === "alert_confirmation" && <p>This message confirms an alert subscription. Listings arrive in separate messages.</p>}
       {mail.category === "job_alert" && !mail.suggested_broadcast_category && (
         <div className="toolbar">
-          <Link className="button" to="/discovery?import=alert">Import a job from this alert</Link>
-          <small>Open the listing in your mail client. Paste its public URL and the description you want to review locally.</small>
+          {mail.native_listing ? <>
+            <button disabled={imported.isPending} onClick={() => imported.mutate()}>Save {mail.native_listing.title} at {mail.native_listing.company}</button>
+            {imported.data && <Link to={"/jobs/" + imported.data.id}>Review saved listing</Link>}
+            {imported.error && <ErrorLine error={imported.error} />}
+          </> : <Link className="button" to="/discovery?import=alert">Import a job from this alert</Link>}
         </div>
       )}
       {Object.entries(mail.facts)
-        .filter(([k, v]) => k !== "reference" && v.length > 0)
+        .filter(([k, v]) => k !== "reference" && (typeof v === "string" || Array.isArray(v)) && v.length > 0)
         .map(([k, v]) => (
           <p key={k}>
             <b>{k.replaceAll("_", " ")} </b>
-            {Array.isArray(v) ? v.join(", ") : v}
+            {Array.isArray(v) ? v.join(", ") : typeof v === "string" ? v : ""}
           </p>
         ))}
       <label>
@@ -254,10 +260,10 @@ function Details({ mail, onReply }: { mail: Mail; onReply: (m: Mail, reply?: str
         <button onClick={() => review.mutate()} disabled={review.isPending}>
           Confirm classification and association
         </button>
-        {!mail.suggested_broadcast_category && !["job_alert", "alert_confirmation", "newsletter"].includes(mail.category) && <button disabled={suggest.isPending} onClick={() => suggest.mutate()}>
+        {!mail.suggested_broadcast_category && !["job_alert", "alert_confirmation", "newsletter", "promotion"].includes(mail.category) && <button disabled={suggest.isPending} onClick={() => suggest.mutate()}>
           Suggest with local model
         </button>}
-        {!mail.suggested_broadcast_category && !["job_alert", "alert_confirmation", "newsletter"].includes(mail.category) && <button onClick={() => onReply(mail)}>Prepare reply</button>}
+        {!mail.suggested_broadcast_category && !["job_alert", "alert_confirmation", "newsletter", "promotion"].includes(mail.category) && <button onClick={() => onReply(mail)}>Prepare reply</button>}
         {mail.application_id && (
           <Link to={"/applications/" + mail.application_id}>Review application status</Link>
         )}
@@ -289,7 +295,13 @@ function Composer({
   const [content, edit] = useState(initial),
     [addresses, setAddresses] = useState(initial.recipients.join(", "))
   const [preview, setPreview] = useState<Preview>()
-  const download = useMutation({ mutationFn: async (file: { id: number; filename: string }) => {
+  async function verify() {
+    if (!preview) throw new Error("Save the current email version first.")
+    return gmail<Preview>(`/drafts/${preview.id}/verify?revision=${preview.revision}`)
+  }
+  const download = useMutation({ mutationFn: async (file: { id: number; filename: string; sha256: string }) => {
+    const checked = await verify()
+    if (!checked.preview.files.some(current => current.id === file.id && current.sha256 === file.sha256)) throw new Error("The saved attachment changed.")
     const response = await profileRequest(`/documents/${file.id}/file?download=true${file.filename.endsWith(".pdf") ? "&format=pdf" : ""}`)
     const url = URL.createObjectURL(await response.blob())
     const link = document.createElement("a")
@@ -298,7 +310,10 @@ function Composer({
     link.click()
     setTimeout(() => URL.revokeObjectURL(url), 1000)
   } })
-  const clipboard = useMutation({ mutationFn: (text: string) => navigator.clipboard.writeText(text) })
+  const clipboard = useMutation({ mutationFn: async () => {
+    const { preview: { content: verified } } = await verify()
+    await navigator.clipboard.writeText(verified.subject + "\n\n" + verified.body)
+  } })
   const action = useMutation({
     mutationFn: async () => {
       const result = await gmail<Preview>(draft ? `/drafts/${draft.id}/edit?revision=${draft.revision}` : "/drafts", {
@@ -372,7 +387,7 @@ function Composer({
             >
               Edit new version
             </button>
-            <button onClick={() => clipboard.mutate(content.subject + "\n\n" + content.body)}>Copy subject and message</button>
+            <button onClick={() => clipboard.mutate()}>Copy subject and message</button>
             {preview.preview.files.map((file) => <button key={file.id} onClick={() =>
               download.mutate(file)}>Download {file.filename}</button>)}
           </>
@@ -386,6 +401,30 @@ function Composer({
     </Card>
   )
 }
+function EmailVersions({ id }: { id: number }) {
+  const [opened, setOpened] = useState(false)
+  const [before, setBefore] = useState<number>()
+  const history = useQuery({
+    queryKey: ["gmail", "outbox", "versions", id, before],
+    queryFn: () => gmail<{ revision: number; content: Content }[]>(
+      `/drafts/${id}/versions${before ? "?before=" + before : ""}`),
+    enabled: opened,
+  })
+  return <details onToggle={event => setOpened(event.currentTarget.open)}>
+    <summary>Earlier drafts</summary>
+    {history.isLoading && <p>Loading versions…</p>}
+    {history.error && <ErrorLine error={history.error} />}
+    {history.data?.length === 0 && <p>No earlier versions.</p>}
+    {history.data?.map(version => <details key={version.revision}>
+      <summary>Version {version.revision} · {version.content.subject}</summary>
+      <p className="email-version-body">{version.content.body}</p>
+      <p>{version.content.attachments.length} selected attachments</p>
+    </details>)}
+    {before && <button onClick={() => setBefore(undefined)}>Latest versions</button>}
+    {history.data?.length === 20 && <button onClick={() => setBefore(history.data?.at(-1)?.revision)}>Older versions</button>}
+  </details>
+}
+
 function Mailbox({ status }: { status: Status }) {
   const cache = useQueryClient()
   const [categoryFilter, setCategoryFilter] = useState("all")
@@ -401,8 +440,14 @@ function Mailbox({ status }: { status: Status }) {
     queryKey: ["gmail", "outbox", status.account],
     queryFn: () => gmail<Saved[]>("/drafts"),
   })
+  const [reclassifyAfter, setReclassifyAfter] = useState<number | null>(0)
+  const reclassify = useMutation({
+    mutationFn: () => gmail<{ scanned: number; changed: number; next_after: number | null }>(
+      "/messages/reclassify?after=" + (reclassifyAfter ?? 0), {}),
+    onSuccess: result => { setReclassifyAfter(result.next_after); void cache.invalidateQueries({queryKey: ["gmail", "messages"]}) },
+  })
   const sync = useMutation({
-    mutationFn: () => gmail<{ added: number; scanned?: number; more: boolean }>("/sync", {}),
+    mutationFn: () => gmail<{ added: number; scanned?: number; classified?: number; relevant?: number; ignored?: number; uncertain?: number; remaining_in_page?: number; more: boolean }>("/sync", {}),
     onSettled: () => cache.invalidateQueries({ queryKey: ["gmail"] }),
   })
   const [mode, setMode] = useState<"application" | "spontaneous" | "follow_up">("application")
@@ -444,6 +489,11 @@ function Mailbox({ status }: { status: Status }) {
               ? "Continue synchronization"
               : "Synchronize now"}
         </button>} />
+        <button disabled={reclassify.isPending} onClick={() => reclassify.mutate()}>
+          {reclassifyAfter ? "Reclassify next batch" : "Reclassify unreviewed messages"}
+        </button>
+        {reclassify.data && <p role="status">{reclassify.data.scanned} checked · {reclassify.data.changed} changed</p>}
+        {reclassify.error && <ErrorLine error={reclassify.error} />}
         <label>Message category<select value={categoryFilter} onChange={event => setCategoryFilter(event.target.value)}>
           <option value="all">All categories ({available.length})</option>
           {categories.filter(category => category !== "unrelated").map(category =>
@@ -451,7 +501,8 @@ function Mailbox({ status }: { status: Status }) {
         </select></label>
         {sync.data && (
           <p>
-            {sync.data.added} new relevant messages{sync.data.scanned != null && ` · ${sync.data.scanned} scanned`}
+            {sync.data.scanned ?? 0} scanned · {sync.data.classified ?? sync.data.added} classified · {sync.data.relevant ?? sync.data.added} relevant · {sync.data.ignored ?? 0} ignored · {sync.data.uncertain ?? 0} uncertain
+            {!!sync.data.remaining_in_page && ` · ${sync.data.remaining_in_page} left in this page`}
             {sync.data.more ? " · More messages available" : ""}
           </p>
         )}
@@ -512,7 +563,7 @@ function Mailbox({ status }: { status: Status }) {
         {drafts.data?.length === 0 && <p>No saved emails.</p>}
         {drafts.data?.map((d) => (
           <article key={d.id}>
-            <b>{d.subject}</b>
+            <b>{d.subject} · v{d.revision}</b>
             <p>
               {["sending", "uncertain"].includes(d.state)
                 ? "Delivery uncertain · check Gmail Sent"
@@ -523,6 +574,7 @@ function Mailbox({ status }: { status: Status }) {
                 Edit and review new version
               </button>
             )}
+            {d.revision > 1 && <EmailVersions id={d.id} />}
           </article>
         ))}
       </Card>
